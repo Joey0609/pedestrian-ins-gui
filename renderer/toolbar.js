@@ -16,7 +16,7 @@ document.getElementById('btn-disconnect').addEventListener('click', async () => 
 document.getElementById('btn-record').addEventListener('click', () => {
   if (!recording.isRecording()) {
     // Start recording
-    recording.startRecording();
+    recording.showSetup(devices);
   } else {
     // Stop recording and save
     recording.stopRecording();

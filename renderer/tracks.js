@@ -1,5 +1,7 @@
 ﻿import { onThemeChange } from './theme.js';
 
+import { escapeHtml } from './utils.js';
+
 export function createTracks() {
 const MAX_TRACK_POINTS = 12000; // Maximum points per track to prevent memory issues
 const MIN_TRACK_POINT_DISTANCE = 0.03; // Only store new point if distance to previous point is greater than 3cm
@@ -85,6 +87,7 @@ function withAlpha(color, alpha) {
 
 let palette = readCanvasPalette();
 let tracks = {}, trackColors = {}, trackVisible = {}, trackOrigin = {};
+let getDeviceName = (ip) => ip;
 let trackColorIndex = {}, trackColorCustom = {};
 let usedColors = new Set();
 let themeSubscription = null;
@@ -532,9 +535,10 @@ function initialize() {
         chip.dataset.ip = ip;
         chip.innerHTML = `
           <span class="track-chip-dot" style="background:${trackColors[ip] || palette.series[0]}"></span>
-          <span class="track-chip-ip">${ip}</span>
+          <span class="track-chip-ip"></span>
           <span class="track-chip-pos">--</span>
         `;
+        chip.querySelector('.track-chip-ip').textContent = getDeviceName(ip);
         chip.addEventListener('click', () => {
           selectedIp = selectedIp === ip ? null : ip;
           syncChipSelection();
@@ -549,6 +553,7 @@ function initialize() {
     ips.forEach((ip) => {
       const chip = box.querySelector(`.track-chip[data-ip="${ip.replace(/"/g, '\\"')}"]`);
       if (!chip) return;
+      chip.querySelector('.track-chip-ip').textContent = getDeviceName(ip);
       const last = tracks[ip][tracks[ip].length - 1];
       const origin = getOrigin(ip);
       const pos = chip.querySelector('.track-chip-pos');
@@ -574,7 +579,7 @@ function initialize() {
     if (!tooltip) return;
     if (!info) { tooltip.classList.add('hidden'); return; }
     tooltip.innerHTML = `
-      <div class="track-tooltip-head"><span class="track-tooltip-dot" style="background:${info.color}"></span>${info.ip}</div>
+      <div class="track-tooltip-head"><span class="track-tooltip-dot" style="background:${info.color}"></span>${escapeHtml(getDeviceName(info.ip))}</div>
       <div class="track-tooltip-row"><span>时间</span><strong>${info.time}</strong></div>
       <div class="track-tooltip-row"><span>速度</span><strong>${info.speed}</strong></div>
       <div class="track-tooltip-row"><span>坐标</span><strong>${info.pos}</strong></div>
@@ -829,7 +834,7 @@ function refreshLegend() {
     header.className = 'track-item-header';
     const ipLabel = document.createElement('span');
     ipLabel.className = 'track-item-ip';
-    ipLabel.textContent = ip;
+    ipLabel.textContent = getDeviceName(ip);
     const lastPos = tracks[ip][tracks[ip].length - 1];
     const origin = getOrigin(ip);
     const posLabel = document.createElement('span');
@@ -964,6 +969,8 @@ return {
   removeDevice,
   setOrigin,
   getOrigin,
+  setNameResolver: (resolver) => { getDeviceName = resolver; },
+  refreshNames: () => { if (apiRefs.refreshChips) apiRefs.refreshChips(); refreshLegend(); },
   getCacheData: () => ({ tracks, trackColors, trackVisible, trackOrigin, usedColors }),
 };
 }

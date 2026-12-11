@@ -316,7 +316,7 @@ function layoutGrid(forceRebuild = false) {
     for (let i = 0; i < count; i++) {
       const conn = getConnections()[i];
       const card = document.createElement('div'); card.className = 'card'; card.style.background = 'var(--bg-card)'; card.style.borderRadius = '8px'; card.style.padding = '8px'; card.style.boxShadow = 'var(--shadow-sm)'; card.style.height = '100%';
-      const title = document.createElement('div'); title.textContent = conn ? conn.ip : ('设备 ' + (i + 1)); title.style.fontWeight = '700'; 
+      const title = document.createElement('div'); title.textContent = conn ? (conn.name || conn.ip) : ('设备 ' + (i + 1)); title.style.fontWeight = '700';
       if (conn && isIPv4Address(conn.ip)) {
         title.style.cursor = 'pointer';
         title.style.color = 'var(--primary)';

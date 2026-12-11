@@ -5,6 +5,7 @@ import { createDialogs } from './dialogs.js';
 import { showNotification } from './notifications.js';
 import { createAttitudeView } from './attitude-view.js';
 import { createTracks } from './tracks.js';
+import { createNavigationMode } from './navigation-mode.js';
 import { createRecording } from './recording.js';
 import { createDevices } from './devices.js';
 import { createAppUpdates } from './app-updates.js';
@@ -41,9 +42,11 @@ document.addEventListener('load', (event) => {
 let devices, discovery;
 const dialogs = createDialogs({ onHide: () => discovery.reset() });
 const tracks = createTracks();
+const navigation = createNavigationMode({ electronAPI, dialogs, showNotification, getTracks: () => tracks.getCacheData().tracks });
 const recording = createRecording({ electronAPI, dialogs, showNotification });
 const attitude = createAttitudeView({ electronAPI, getConnections: () => devices.getConnections() });
-devices = createDevices({ electronAPI, attitude, tracks, recording, dialogs, showNotification });
+devices = createDevices({ electronAPI, attitude, tracks, recording, navigation, dialogs, showNotification });
+tracks.setNameResolver(devices.getDeviceName);
 const updates = createAppUpdates({ electronAPI, dialogs, showNotification });
 const ota = createOtaDialog({ electronAPI, getConnections: devices.getConnections, getTransportTypeById: devices.getTransportTypeById, listConns: devices.listConns, dialogs, showNotification });
 discovery = createDiscovery({ electronAPI, listConns: devices.listConns, dialogs, showNotification });
@@ -62,4 +65,5 @@ bindToolbar({ electronAPI, devices, recording, ota, dialogs, showNotification })
 devices.start();
 ota.start();
 tracks.initialize();
+navigation.initialize();
 devices.startPolling();

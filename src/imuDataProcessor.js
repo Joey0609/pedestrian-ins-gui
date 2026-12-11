@@ -5,7 +5,7 @@
 // but their binary payloads differ in both fields and byte length:
 //
 //   bmi088       4 × BMI088 + one averaged slot   → 5 sensor slots on type 1
-//   all_sensors  1 × BMI088 + LIS2MDL + BMP390L   → always 1 sensor slot
+//   all_sensors  1 × BMI088 + LIS2MDL + BMP580    → always 1 sensor slot
 //
 // Layout is derived from (protocol, type, payload size) instead of hardcoded
 // lengths, so firmware variants (with or without the floor extension) all decode.
@@ -51,8 +51,8 @@
     },
     all_sensors: {
       family: 'all_sensors',
-      label: 'BMI088 + LIS2MDL + BMP390L',
-      detail: '1 × BMI088 + LIS2MDL + BMP390L',
+      label: 'BMI088 + LIS2MDL + BMP580',
+      detail: '1 × BMI088 + LIS2MDL + BMP580',
       sensorOptions: ['sensor0'],
       hasMag: true,
       hasBaro: true,
@@ -185,7 +185,7 @@
         result.baro_pressure_pa = [scalar()];
         if (type === 1) result.stationary = [view.getUint8(offset++) !== 0];
         result.lis2mdl_ready = [view.getUint8(offset++) !== 0];
-        result.bmp390l_ready = [view.getUint8(offset++) !== 0];
+        result.bmp580_ready = [view.getUint8(offset++) !== 0];
         if (layout.withFloor) {
           // The floor extension always starts at the end of the base layout
           // (184 / 128 / 112), after the reserved flag padding.

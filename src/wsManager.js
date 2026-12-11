@@ -84,6 +84,19 @@ function safeJsonParse(raw) {
   }
 }
 
+function decodeUsbJsonlLine(line) {
+  const frame = safeJsonParse(line);
+  if (!frame || typeof frame !== 'object') return null;
+  if (frame.type === 'ready' && frame.protocol === 'esp-usb-jsonl' && frame.version === 1) return { ready: true };
+  if (frame.type === 'response' && frame.payload && typeof frame.payload === 'object') {
+    return { ready: frame.payload.protocol === 'esp-usb-jsonl' && frame.payload.version === 1, message: frame.payload };
+  }
+  if (frame.type === 'telemetry' && typeof frame.data === 'string' && Number.isFinite(Number(frame.ts))) {
+    return { message: { ts: Number(frame.ts), type: 1, protocol: 'all_sensors', battery: frame.battery, data: frame.data } };
+  }
+  return null;
+}
+
 function wsDataToUtf8Text(data) {
   if (data == null) return '';
   if (typeof data === 'string') return data;
@@ -315,48 +328,17 @@ class WSManager extends EventEmitter {
     const conn = this.serialConns[path];
     if (!conn) return;
     try { this._incPerfMsg(path, true); } catch (e) {}
-    // 先按行尝试快速解析：如果某一行在前10字符内出现 '{'，则认为该行可能是 JSON 并尝试解析
-    const chunkStr = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-    const parts = chunkStr.split(/\r?\n/);
-    const remainderParts = [];
-    for (let i = 0; i < parts.length; i++) {
-      const line = parts[i];
-      if (!line || line.length === 0) {
-        // 保留空行到 remainder（以防分段）
-        remainderParts.push(line);
-        continue;
-      }
-      const idx = line.indexOf('{');
-      if (idx >= 0 && idx < 10) {
-        const candidate = line.slice(idx);
-        const msg = safeJsonParse(candidate);
-        if (msg) {
-          conn.lastMsg = msg;
-          if (this._isValidDeviceInfo(msg)) {
-            conn.deviceInfo = {
-              ts: msg.ts,
-              deviceid: msg.deviceid,
-              ip_addr: msg.ip_addr,
-              wifi_mac: msg.wifi_mac,
-            };
-          }
-          this.emit('ws-message', { ip: path, msg, source: 'serial' });
-          // 已处理该行，跳过将其加入累积缓冲
-          continue;
-        }
-      }
-      // 未被即时处理，保留到累积缓冲中以便后续的粘包/分片处理
-      remainderParts.push(line);
-    }
-
-    // 将未处理部分追加到连接的原始缓冲并尝试用原有的 JSON 提取器解析
-    conn.rawBuffer += remainderParts.join('\n');
-    const { jsonStrings, rest } = pullJsonObjectsFromAccumulator(conn.rawBuffer);
-    conn.rawBuffer = rest;
-
-    jsonStrings.forEach((raw) => {
-      const msg = safeJsonParse(raw);
-      if (!msg) return;
+    conn.rawBuffer += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    if (conn.rawBuffer.length > 65536) conn.rawBuffer = conn.rawBuffer.slice(-65536);
+    let boundary;
+    while ((boundary = conn.rawBuffer.indexOf('\n')) >= 0) {
+      const line = conn.rawBuffer.slice(0, boundary).trim();
+      conn.rawBuffer = conn.rawBuffer.slice(boundary + 1);
+      const decoded = decodeUsbJsonlLine(line);
+      if (!decoded) continue;
+      if (decoded.ready) conn.usbProtocolReady = true;
+      if (!conn.usbProtocolReady || !decoded.message) continue;
+      const msg = decoded.message;
       conn.lastMsg = msg;
       if (this._isValidDeviceInfo(msg)) {
         conn.deviceInfo = {
@@ -367,7 +349,7 @@ class WSManager extends EventEmitter {
         };
       }
       this.emit('ws-message', { ip: path, msg, source: 'serial' });
-    });
+    }
   }
 
   async listSerialPorts() {
@@ -455,6 +437,7 @@ class WSManager extends EventEmitter {
       let scanBuffer = '';
       let gotAnyMessage = false;
       let foundDeviceInfo = null;
+      let protocolReady = false;
 
       const cleanup = () => {
         try { port.removeAllListeners('data'); } catch (e) {}
@@ -475,6 +458,7 @@ class WSManager extends EventEmitter {
             port,
             state: 'open',
             rawBuffer: '',
+            usbProtocolReady: protocolReady,
             lastMsg: foundDeviceInfo,
             deviceInfo: foundDeviceInfo,
           };
@@ -512,67 +496,26 @@ class WSManager extends EventEmitter {
       };
 
       const onProbeData = (chunk) => {
-        // 首先按行快速检查：若某行在前10字符内含 '{' 则尝试立即解析该行并处理
         const s = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-        let combined = scanBuffer + s;
-        const lines = combined.split(/\r?\n/);
-        // 最后一行可能是未结束的分片，保留到 scanBuffer
+        const lines = (scanBuffer + s).split('\n');
         scanBuffer = lines.pop() || '';
-
+        if (scanBuffer.length > 65536) scanBuffer = '';
         for (const line of lines) {
-          if (!line) continue;
-          const idx = line.indexOf('{');
-          if (idx >= 0 && idx < 10) {
-            const candidate = line.slice(idx);
-            const msg = safeJsonParse(candidate);
-            if (msg) {
-              gotAnyMessage = true;
-              if (this._isValidDeviceInfo(msg)) {
-                foundDeviceInfo = {
-                  ts: msg.ts,
-                  deviceid: msg.deviceid,
-                  ip_addr: msg.ip_addr,
-                  wifi_mac: msg.wifi_mac,
-                };
-                finalize({
-                  ok: true,
-                  status: 'connected',
-                  type: 'serial',
-                  path,
-                  baudRate,
-                  deviceInfo: foundDeviceInfo,
-                });
-                return;
-              }
-            }
-          }
-          // 若未即时解析成功，则将该行追加到 scanBuffer，让后续的累积器尝试解析（处理粘包/分片情况）
-          scanBuffer += line + '\n';
-        }
-
-        // 仍使用原累积器做额外解析（以防 JSON 被分片或多行情况）
-        const { jsonStrings, rest } = pullJsonObjectsFromAccumulator(scanBuffer);
-        scanBuffer = rest;
-
-        for (const raw of jsonStrings) {
-          const msg = safeJsonParse(raw);
-          if (!msg) continue;
+          const decoded = decodeUsbJsonlLine(line.trim());
+          if (!decoded) continue;
           gotAnyMessage = true;
-          if (this._isValidDeviceInfo(msg)) {
+          if (decoded.ready) protocolReady = true;
+          if (this._isValidDeviceInfo(decoded.message)) {
+            const msg = decoded.message;
             foundDeviceInfo = {
               ts: msg.ts,
               deviceid: msg.deviceid,
               ip_addr: msg.ip_addr,
               wifi_mac: msg.wifi_mac,
             };
-            finalize({
-              ok: true,
-              status: 'connected',
-              type: 'serial',
-              path,
-              baudRate,
-              deviceInfo: foundDeviceInfo,
-            });
+          }
+          if (protocolReady && foundDeviceInfo) {
+            finalize({ ok: true, status: 'connected', type: 'serial', path, baudRate, deviceInfo: foundDeviceInfo });
             return;
           }
         }
@@ -609,6 +552,7 @@ class WSManager extends EventEmitter {
           onProbeError(openErr);
           return;
         }
+        this._sendSerialHeartbeat(path, port);
         const writeOk = this._writeSerialCommand(port, { cmd: 'getDeviceInfos' });
         if (!writeOk) {
           finalize({
@@ -627,7 +571,7 @@ class WSManager extends EventEmitter {
   async probeSerialPort(opts = {}) {
     const path = opts.path;
     const keepOpen = opts.keepOpen !== false;
-    const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 500;
+    const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 1200;
 
     if (!SerialPort) {
       return { ok: false, status: 'unsupported', type: 'serial', path, error: 'serialport-not-installed' };
@@ -1080,4 +1024,4 @@ class WSManager extends EventEmitter {
   }
 }
 
-module.exports = { WSManager };
+module.exports = { WSManager, decodeUsbJsonlLine };

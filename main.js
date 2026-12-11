@@ -32,7 +32,15 @@ app.whenReady().then(() => {
   ipcMain.handle('get-runtime-stats', () => {
     return getRuntimeStats();
   });
-  registerFileIpc({ ipcMain, shell, rootDir });
+  registerFileIpc({ ipcMain, shell, dialog, getWindow, rootDir });
+  ipcMain.handle('read-gnss-status', async (_event, host) => {
+    if (typeof host !== 'string' || !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) throw new Error('请输入 GNSS 设备 IPv4 地址');
+    const octets = host.split('.').map(Number);
+    if (octets.some(n => n > 255)) throw new Error('无效的设备地址');
+    const response = await fetch(`http://${host}/api/gnss`, { signal: AbortSignal.timeout(2500) });
+    if (!response.ok) throw new Error(`GNSS 状态请求失败：${response.status}`);
+    return response.json();
+  });
 
   // The renderer owns the theme preference; the main process mirrors it onto
   // native surfaces (title bar, native dialogs, window background).

@@ -287,6 +287,7 @@
                             <div class="flag" data-index="3"></div>
                             <div class="flag" data-index="4"></div>
                         </div>
+                        <span id="stationaryStateText" class="subtitle">等待数据</span>
                     </div>
                 </div>
                 <div class="card" style="width:320px;min-width:220px;display:grid;grid-template-columns:1fr 1fr;gap:12px">
@@ -536,14 +537,10 @@
         <!-- 校准导入视图 -->
         <section class="card fade-in hidden" id="calibImportView">
             <h4>导入校准参数</h4>
-            </p>
+            <p>仅接受新版九轴标定 JSON。设备导出的加速度、角速度和磁场观测已补偿，不能作为驱动原始数据重新标定。</p>
             <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-                <input type="file" id="calibFileInput" accept=".txt" style="flex:1;min-width:200px">
-                <select id="calibSensorSelect" style="width:80px">
-                    <option value="0">0</option><option value="1">1</option>
-                    <option value="2">2</option><option value="3">3</option><option value="4">4</option>
-                </select>
-                <label style="font-size:0.85rem;color:var(--muted)">传感器</label>
+                <input type="file" id="calibFileInput" accept=".json,application/json" style="flex:1;min-width:200px">
+                <span>传感器 0</span>
                 <button class="btn" id="calibImportBtn">导入并应用</button>
                 <button class="btn" id="calibResetBtn" style="background:var(--danger);color:var(--on-accent)">重置偏差</button>
             </div>
@@ -594,15 +591,15 @@
     // 刷新率档位按协议族区分：bmi088 用固定档位，all_sensors 每 50Hz 一档。
     // 家族未知（首帧前）先按两者并集（即 50Hz 步进）展示，确定 family 后再重建并收敛。
     const REFRESH_RATE_GEARS_BMI088 = [100, 200, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800];
-    const REFRESH_RATE_GEARS_ALL_SENSORS = Array.from({length: 15}, (_, i) => 100 + i * 50); // 100,150,…,800
+    const REFRESH_RATE_GEARS_ALL_SENSORS = [100, 200, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000];
     let REFRESH_RATE_GEARS = REFRESH_RATE_GEARS_ALL_SENSORS;
     const AHRS_MOUNT_MODE_OPTIONS = [
             { key: 0, name: '水平安装' },
             { key: 1, name: '垂直安装' }
         ];
     const AHRS_FUSION_MODE_OPTIONS = [
-            { key: 0, name: '六轴' },
-            { key: 1, name: '九轴' }
+            { key: 0, name: '六轴（陀螺仪 + 加速度计）' },
+            { key: 1, name: '九轴（含磁力计）' }
         ];
     const INS_ENABLED_OPTIONS = [
         {key: 1, name: '开启'},
@@ -707,6 +704,15 @@ const plotStore = window.RealtimePlot.createStore();
                 updateCustomSelect(id, limitHz);
             }
         });
+    }
+    function applyNavigationRatePolicy() {
+        const enabled = normalizeInsEnabled(getSelectValue(document.getElementById('ins_enabled'))) === 1;
+        const select = document.getElementById('refresh_hz');
+        select.querySelectorAll('.select-option').forEach(option => {
+            option.style.display = enabled && Number(option.dataset.value) !== 200 ? 'none' : '';
+        });
+        if (enabled) updateCustomSelect('refresh_hz', 200);
+        applyRefreshRateLimitToFreqSelects(Number(getSelectValue(select)));
     }
     
     // 初始化 buffers 结构
@@ -942,6 +948,7 @@ const plotStore = window.RealtimePlot.createStore();
     let stationaryFlags = [1, 1, 1, 1, 1];
     const flagsContainer = document.getElementById('stationaryFlags');
     const flagElements = flagsContainer.querySelectorAll('.flag');
+    const stationaryStateText = document.getElementById('stationaryStateText');
     initializeFlags();
     function initializeFlags() {
         flagElements.forEach((flag, index) => {
@@ -974,8 +981,8 @@ const plotStore = window.RealtimePlot.createStore();
     // 定义需要展示的数据组及其维度 (name, dims)
     // requires: 'mag' | 'baro' | 'floor' 表示该组依赖的固件能力，能力缺失时整组隐藏。
     const DATA_GROUPS = [
-        {key:'raw_accel',name:'原始加速度',dims:3},
-        {key:'raw_gyro',name:'原始陀螺仪',dims:3},
+        {key:'raw_accel',name:'加速度（已补偿）',dims:3},
+        {key:'raw_gyro',name:'角速度（已补偿）',dims:3},
         {key:'raw_temp',name:'原始温度',dims:1},
         {key:'quat',name:'四元数',dims:4},
         {key:'rotation_matrix',name:'旋转矩阵',dims:9},
@@ -983,11 +990,11 @@ const plotStore = window.RealtimePlot.createStore();
         {key:'linear_accel',name:'线性加速度',dims:3},
         {key:'earth_accel',name:'地球加速度',dims:3},
         {key:'kf_accel',name:'卡尔曼加速度',dims:3},
-        {key:'kf_velocity',name:'原始速度',dims:3},
+        {key:'kf_velocity',name:'滤波速度',dims:3},
         {key:'displacement',name:'位移',dims:3},
         {key:'magnetic_field',name:'磁场',dims:3,displayOnly:true,requires:'mag'},
-        {key:'baro_temperature_c',name:'气压计温度',dims:1,displayOnly:true,requires:'baro'},
-        {key:'baro_pressure_pa',name:'气压',dims:1,displayOnly:true,requires:'baro'},
+        {key:'baro_temperature_c',name:'BMP580 温度',dims:1,displayOnly:true,requires:'baro'},
+        {key:'baro_pressure_pa',name:'BMP580 气压',dims:1,displayOnly:true,requires:'baro'},
         {key:'estimated_floor',name:'楼层',dims:1,displayOnly:true,requires:'floor'},
         {key:'stationary',name:'静止状态',dims:1}
     ];
@@ -1114,7 +1121,7 @@ const plotStore = window.RealtimePlot.createStore();
     // 设备信息面板的“传感器配置”文案：已知家族用固定说明，未来家族回退到 capabilities.detail。
     const FAMILY_DEVICE_LABELS = {
         bmi088: '4 × BMI088 + 均值通道',
-        all_sensors: '1 × BMI088 + LIS2MDL + BMP390L'
+        all_sensors: '1 × BMI088 + LIS2MDL + BMP580'
     };
 
     function getDeviceConfigLabel(family, capabilities, sensorCount) {
@@ -1176,6 +1183,7 @@ const plotStore = window.RealtimePlot.createStore();
         const target = normalizeRefreshGearForFamily(source, family);
         updateCustomSelect('refresh_hz', target);
         applyRefreshRateLimitToFreqSelects(target);
+        applyNavigationRatePolicy();
     }
 
     // 处理解码结果中的协议族/能力变化。签名不变时直接返回，避免每帧重建表格 DOM。
@@ -1193,6 +1201,7 @@ const plotStore = window.RealtimePlot.createStore();
         deviceFamily = family;
         deviceCapabilities = capabilities;
         deviceSensorLabels = labels;
+        flagElements.forEach((flag, index) => { flag.hidden = index >= labels.length; });
 
         if (!layoutChanged && !capabilitiesChanged) return;
         deviceLayoutSignature = layoutSignature;
@@ -1270,7 +1279,7 @@ const plotStore = window.RealtimePlot.createStore();
             if (msg.ahrs_fusion_mode !== undefined && msg.ahrs_fusion_mode !== null) {
                 updateCustomSelect('ahrs_fusion_mode', normalizeAhrsFusionMode(Number(msg.ahrs_fusion_mode)));
             }
-            applyRefreshRateLimitToFreqSelects(refreshHz);
+            applyNavigationRatePolicy();
             if (checkingTransmitSettings) checkTransmitSettings(msg);
             else showNotification("设备信息读取成功", 'success');
         } else if (msg.ts === 1) // 轨道信息
@@ -1357,6 +1366,9 @@ const plotStore = window.RealtimePlot.createStore();
                     }
                 });
                 stationaryFlags = [...msg.stationary];
+                stationaryStateText.textContent = stationaryFlags[0] ? '静止' : '运动中';
+            } else {
+                stationaryStateText.textContent = '本包未携带';
             }
 
             // 更新时间戳显示 / 数据表格（只在“实时数据”页可见时渲染）
@@ -2002,7 +2014,7 @@ const plotStore = window.RealtimePlot.createStore();
     const insEnabledSel = document.getElementById('ins_enabled');
     const accelRangeSel = document.getElementById('accel_range_g');
     const modes = [{ v: 0, t: 'OFF'}, {v: 1, t: 'BINARY'}, {v: 2, t: 'ASCII'}];
-    const freqs = [1, 2, 5, 10, 20, 50, 100, 200, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800];
+    const freqs = [1, 2, 5, 10, 20, 50, 100, 200, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000];
     initCustomSelect(refreshRateSel, REFRESH_RATE_GEARS.map(hz => ({ key: hz, name: hz.toString() })));
     updateCustomSelect('refresh_hz', REFRESH_RATE_GEARS[0]);
     // 融合模式仅 all_sensors 固件显示（首帧前未知，先隐藏）。
@@ -2013,6 +2025,8 @@ const plotStore = window.RealtimePlot.createStore();
     updateCustomSelect('ahrs_mount_mode', AHRS_MOUNT_MODE_OPTIONS[0].key);
     initCustomSelect(insEnabledSel, INS_ENABLED_OPTIONS);
     updateCustomSelect('ins_enabled', INS_ENABLED_OPTIONS[0].key);
+    insEnabledSel.addEventListener('change', applyNavigationRatePolicy);
+    applyNavigationRatePolicy();
     initCustomSelect(accelRangeSel, ACCEL_RANGE_OPTIONS.map(g => ({key: g, name: `±${g} g`})));
     updateCustomSelect('accel_range_g', ACCEL_RANGE_OPTIONS[0]);
     refreshRateSel.addEventListener('change', () => {
@@ -2302,7 +2316,7 @@ const plotStore = window.RealtimePlot.createStore();
             showNotification('请先读取设备设置并选择传输模式', 'error');
             return;
         }
-        const refreshHz = normalizeRefreshGear(parseInt(getSelectValue(refreshRateSel)));
+        const refreshHz = normalizeInsEnabled(getSelectValue(insEnabledSel)) === 1 ? 200 : normalizeRefreshGear(parseInt(getSelectValue(refreshRateSel)));
         obj.refresh_hz = refreshHz;
         obj.ahrs_mount_mode = normalizeAhrsMountMode(parseInt(getSelectValue(ahrsMountModeSel)));
         obj.ins_enabled = normalizeInsEnabled(getSelectValue(insEnabledSel));
@@ -2487,14 +2501,13 @@ const plotStore = window.RealtimePlot.createStore();
     }
 
     const calibFileInput = document.getElementById('calibFileInput');
-    const calibSensorSelect = document.getElementById('calibSensorSelect');
     const calibPreview = document.getElementById('calibPreview');
     const calibResult = document.getElementById('calibResult');
     const calibCurrent = document.getElementById('calibCurrent');
     function showCalibResult(text, ok) { calibResult.style.display = 'block'; calibResult.style.color = ok ? 'var(--success)' : 'var(--danger)'; calibResult.textContent = text; }
     async function refreshCurrentCalib() {
         if (!calibCurrent || !currentDeviceIp) return;
-        const json = await calibrationRequest({ action: 'current', sensor: calibSensorSelect.value });
+        const json = await calibrationRequest({ action: 'current', sensor: 0 });
         if (!json || !json.ok) { calibCurrent.textContent = `读取失败：${(json && json.error) || '未知错误'}`; return; }
         calibCurrent.textContent = JSON.stringify(json, null, 2);
     }
@@ -2502,21 +2515,26 @@ const plotStore = window.RealtimePlot.createStore();
     window.addEventListener('resize', () => schedulePlotRefresh(true));
     document.getElementById('calibImportBtn').addEventListener('click', async () => {
         const file = calibFileInput.files[0];
-        if (!file) return showCalibResult('请先选择校准 TXT 文件', false);
+        if (!file) return showCalibResult('请先选择校准 JSON 文件', false);
+        if (file.size > 32768) return showCalibResult('标定 JSON 超过 32 KB', false);
         const text = await file.text();
+        let parsed;
+        try { parsed = JSON.parse(text); } catch (_) { return showCalibResult('JSON 格式无效', false); }
+        if (!parsed || typeof parsed !== 'object' || !parsed.units_contract || !parsed.accel || !parsed.gyro || !parsed.mag) {
+            return showCalibResult('缺少九轴标定核心字段', false);
+        }
         calibPreview.textContent = text.substring(0, 3000); calibPreview.style.display = 'block';
-        const json = await calibrationRequest({ action: 'upload', sensor: calibSensorSelect.value, payload: text });
+        const json = await calibrationRequest({ action: 'upload', sensor: 0, payload: text });
         showCalibResult(json && json.ok ? `导入成功：${json.message || ''}` : `导入失败：${(json && json.error) || '未知错误'}`, json && json.ok);
         if (json && json.ok) refreshCurrentCalib();
     });
     document.getElementById('calibResetBtn').addEventListener('click', async () => {
-        const sensor = calibSensorSelect.value;
+        const sensor = 0;
         if (!await confirmationRequest(sensor)) return;
         const json = await calibrationRequest({ action: 'reset', sensor });
         showCalibResult(json && json.ok ? '已重置为默认值' : `重置失败：${(json && json.error) || '未知错误'}`, json && json.ok);
         if (json && json.ok) refreshCurrentCalib();
     });
-    calibSensorSelect.addEventListener('change', refreshCurrentCalib);
 
 </script>
 

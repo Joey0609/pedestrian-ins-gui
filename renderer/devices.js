@@ -1,9 +1,37 @@
-import { isIPv4Address } from './utils.js';
+import { isIPv4Address, escapeHtml } from './utils.js';
 import { modalCloseButton } from './dialogs.js';
 
-export function createDevices({ electronAPI, attitude, tracks, recording, dialogs, showNotification }) {
+export function createDevices({ electronAPI, attitude, tracks, recording, navigation, dialogs, showNotification }) {
 let connections = [];
 let currentPage = 'attitude';
+const NAME_KEY = 'wj.deviceNames';
+let deviceNames = {};
+try { deviceNames = JSON.parse(localStorage.getItem(NAME_KEY) || '{}') || {}; } catch (_) { deviceNames = {}; }
+function getDeviceName(ip) { return deviceNames[ip] || ip; }
+function showRenameModal(ip) {
+  dialogs.show(`<div class="modal-heading"><h3>设备命名</h3>${modalCloseButton('closeRename')}</div>
+    <p>设备地址：${escapeHtml(ip)}</p><input id="deviceNameInput" maxlength="64" placeholder="默认使用设备地址" style="width:100%;box-sizing:border-box" />
+    <div style="display:flex;gap:8px;margin-top:16px"><button id="saveDeviceName" class="primary">保存名称</button><button id="resetDeviceName" class="secondary">恢复默认</button></div>`);
+  const input = dialogs.content.querySelector('#deviceNameInput');
+  input.value = deviceNames[ip] || '';
+  const apply = (name) => {
+    const trimmed = name.trim();
+    if (trimmed) deviceNames[ip] = trimmed; else delete deviceNames[ip];
+    localStorage.setItem(NAME_KEY, JSON.stringify(deviceNames));
+    const conn = connections.find(c => c.ip === ip);
+    if (conn) conn.name = getDeviceName(ip);
+    const tab = [...document.querySelectorAll('.device-tab')].find(t => t.dataset.ip === ip);
+    if (tab) tab.querySelector('.device-label').textContent = getDeviceName(ip);
+    attitude.layoutGrid(true);
+    tracks.refreshNames();
+    dialogs.hide();
+  };
+  dialogs.content.querySelector('#closeRename').addEventListener('click', dialogs.hide);
+  dialogs.content.querySelector('#saveDeviceName').addEventListener('click', () => apply(input.value));
+  dialogs.content.querySelector('#resetDeviceName').addEventListener('click', () => apply(''));
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') apply(input.value); });
+  input.focus();
+}
 
 function getTransportTypeById(id) {
   const conn = connections.find((c) => c.ip === id);
@@ -36,12 +64,13 @@ function showDisconnectModal() {
     </div>
     <div id="device-list" style="max-height:300px;overflow-y:auto">
       ${connections.map(conn => `
-        <div class="device-disconnect-item" data-ip="${conn.ip}" style="display:flex;align-items:center;justify-content:space-between;padding:12px;margin-bottom:8px;background:var(--bg-main);border-radius:8px;cursor:pointer;transition:all 0.2s">
+        <div class="device-disconnect-item" data-ip="${escapeHtml(conn.ip)}" style="display:flex;align-items:center;justify-content:space-between;padding:12px;margin-bottom:8px;background:var(--bg-main);border-radius:8px;cursor:pointer;transition:all 0.2s">
           <div style="display:flex;align-items:center;gap:10px">
             <div style="width:10px;height:10px;background:var(--success);border-radius:50%"></div>
-            <span style="font-weight:500">${conn.ip}</span>
+            <span style="font-weight:500">${escapeHtml(getDeviceName(conn.ip))} <small>(${escapeHtml(conn.ip)})</small></span>
           </div>
-          <button class="disconnect-single danger" data-ip="${conn.ip}" style="padding:6px 12px;font-size:12px">断开</button>
+          <button class="rename-single secondary" data-ip="${escapeHtml(conn.ip)}" style="padding:6px 12px;font-size:12px">命名</button>
+          <button class="disconnect-single danger" data-ip="${escapeHtml(conn.ip)}" style="padding:6px 12px;font-size:12px">断开</button>
         </div>
       `).join('')}
     </div>
@@ -55,6 +84,9 @@ function showDisconnectModal() {
   // Close button
   dialogs.content.querySelector('#closeDisconnectX').addEventListener('click', dialogs.hide);
   dialogs.content.querySelector('#close-disconnect').addEventListener('click', dialogs.hide);
+  dialogs.content.querySelectorAll('.rename-single').forEach(btn => btn.addEventListener('click', e => {
+    e.stopPropagation(); showRenameModal(btn.dataset.ip);
+  }));
   
   // Disconnect single device
   dialogs.content.querySelectorAll('.disconnect-single').forEach(btn => {
@@ -138,7 +170,7 @@ function syncDeviceConnection(ip) {
   if (tab) {
     tab.classList.toggle('is-disconnected', !connected);
     tab.dataset.connected = String(connected);
-    tab.setAttribute('aria-label', `${ip}，${connected ? '已连接' : '未连接'}`);
+    tab.setAttribute('aria-label', `${getDeviceName(ip)}，${ip}，${connected ? '已连接' : '未连接'}`);
     const dot = tab.querySelector('.status-dot');
     if (dot) dot.title = connected ? '已连接' : '未连接';
   }
@@ -158,7 +190,7 @@ function switchToPage(page) {
   const prevPage = currentPage;
 
   // Reclaim memory: when leaving a device detail page, destroy its iframe page.
-  if (prevPage && prevPage !== page && prevPage !== 'attitude' && prevPage !== 'track') {
+  if (prevPage && prevPage !== page && prevPage !== 'attitude' && prevPage !== 'track' && prevPage !== 'navigation') {
     removeDevicePage(prevPage);
   }
 
@@ -182,6 +214,9 @@ function switchToPage(page) {
     document.getElementById('page-device-attitude').classList.add('active');
   } else if (page === 'track') {
     document.getElementById('page-device-track').classList.add('active');
+  } else if (page === 'navigation') {
+    document.getElementById('page-navigation').classList.add('active');
+    navigation.resize();
   } else {
     // Device-specific page - show imupage iframe
     showDevicePage(page);
@@ -249,10 +284,13 @@ function addDeviceTab(ip, type = null) {
   tab.dataset.ip = ip;
   tab.innerHTML = `
     <span class="status-dot"></span>
-    <span>${ip}</span>
+    <span class="device-label"></span>
     <span class="device-transport-tag">${tag}</span>
     <span class="close-btn" title="断开连接">×</span>
   `;
+  tab.querySelector('.device-label').textContent = getDeviceName(ip);
+  tab.title = '右键可命名设备';
+  tab.addEventListener('contextmenu', e => { e.preventDefault(); showRenameModal(ip); });
   
   tab.addEventListener('click', (e) => {
     if (e.target.classList.contains('close-btn')) {
@@ -271,7 +309,7 @@ function addDeviceTab(ip, type = null) {
 let oldLength = 0;
 async function listConns() {
   const list = await electronAPI.listConnections();
-  connections = (list || []).map((c) => ({ ...c, type: c.type || getTransportTypeById(c.ip) }));
+  connections = (list || []).map((c) => ({ ...c, name: getDeviceName(c.ip), type: c.type || getTransportTypeById(c.ip) }));
 
   const tabsRoot = document.getElementById('device-tabs');
   if (tabsRoot) {
@@ -290,7 +328,7 @@ async function listConns() {
     });
   }
 
-  if (currentPage !== 'attitude' && currentPage !== 'track' && !connections.some(conn => conn.ip === currentPage)) {
+  if (currentPage !== 'attitude' && currentPage !== 'track' && currentPage !== 'navigation' && !connections.some(conn => conn.ip === currentPage)) {
     switchToPage('attitude');
   } else {
     updateTabSlider();
@@ -313,7 +351,7 @@ window.addEventListener('message', (event) => {
     
     // Find which device's iframe sent the command
     // Check currentPage to see if we're on a device-specific page
-    if (currentPage !== 'attitude' && currentPage !== 'track') {
+    if (currentPage !== 'attitude' && currentPage !== 'track' && currentPage !== 'navigation') {
       // currentPage is an IP address
       const targetIp = currentPage;
       console.log(`Sending command to specific device: ${targetIp}`, command);
@@ -327,14 +365,14 @@ window.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'imu-confirm-reset-request') {
     const frame = [...document.querySelectorAll('.device-iframe')].find(item => item.contentWindow === event.source && item.dataset.ip === currentPage);
     const sensor = Number(event.data.sensor);
-    if (!frame || !Number.isInteger(sensor) || sensor < 0 || sensor > 4) return;
+    if (!frame || sensor !== 0) return;
     const requestId = event.data.requestId;
     dialogs.showConfirmation('重置标定参数', `确定将传感器 ${sensor} 的标定参数重置为默认值吗？`, '重置', (confirmed) => {
       event.source?.postMessage({ type: 'imu-confirm-reset-response', requestId, confirmed }, '*');
     });
   }
   if (event.data && event.data.type === 'imu-calibration-request') {
-    if (currentPage === 'attitude' || currentPage === 'track') return;
+    if (currentPage === 'attitude' || currentPage === 'track' || currentPage === 'navigation') return;
     electronAPI.imuCalibrationRequest({ ...event.data.request, ip: currentPage })
       .then((result) => event.source.postMessage({
         type: 'imu-calibration-response', requestId: event.data.requestId, result,
@@ -374,7 +412,7 @@ electronAPI.onWSMessage((msg) => {
     if (!connections[idx].type) connections[idx].type = sourceType;
   } else {
     // push if not present
-    connections.push({ ip: msg.ip, state: 'open', lastMsg: msg.msg, connSettings: msg.connSettings || null, type: sourceType });
+    connections.push({ ip: msg.ip, name: getDeviceName(msg.ip), state: 'open', lastMsg: msg.msg, connSettings: msg.connSettings || null, type: sourceType });
     isNew = true;
     // Add device tab for new connection
     addDeviceTab(msg.ip, sourceType);
@@ -407,7 +445,7 @@ electronAPI.onWSMessage((msg) => {
   
   // Record data if recording is active
   if (recording.isRecording() && data.timestamp) {
-    recording.recordIMUData(ip, data);
+    recording.recordIMUData(ip, data, msg.hostReceivedAtMs);
   }
   
   // Forward data to device page iframe if exists
@@ -434,5 +472,5 @@ function startPolling() {
 setInterval(listConns, 1000);
 }
 
-return { bindFrameMessages, start, startPolling, listConns, disconnectDevice, showDisconnectModal, getTransportTypeById, switchToPage, getConnections: () => connections, getCurrentPage: () => currentPage };
+return { bindFrameMessages, start, startPolling, listConns, disconnectDevice, showDisconnectModal, getDeviceName, getTransportTypeById, switchToPage, getConnections: () => connections, getCurrentPage: () => currentPage };
 }

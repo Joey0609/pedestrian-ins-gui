@@ -11,7 +11,8 @@ function forwardDeviceEvents({ wsMgr, safeSendToRenderer }) {
 
   // forward ws messages (IMU / device info) to renderer
   wsMgr.on('ws-message', (data) => {
-    safeSendToRenderer('ws-message', data);
+    const hostReceivedAtMs = Date.now();
+    safeSendToRenderer('ws-message', { ...data, hostReceivedAtMs });
   });
 }
 

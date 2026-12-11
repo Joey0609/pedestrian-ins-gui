@@ -225,7 +225,7 @@ async function scanSingleSerialPort(path, manualRetry = false) {
 
   setSerialRowStatus(path, '扫描中', '正在打开串口并请求 getDeviceInfos...', { status: 'scanning' });
   try {
-    const res = await electronAPI.probeSerialPort({ path, timeoutMs: 500, cmd: { cmd: 'getDeviceInfos' } });
+    const res = await electronAPI.probeSerialPort({ path, timeoutMs: 1200, cmd: { cmd: 'getDeviceInfos' } });
     if (!scanState || scanState.type !== 'serial') return;
 
     if (res && res.status === 'connected') {
@@ -237,7 +237,7 @@ async function scanSingleSerialPort(path, manualRetry = false) {
       setSerialRowStatus(path, '打开失败', `错误: ${res.error || '无法打开串口'}`, res);
       if (manualRetry) showNotification(`串口 ${path} 打开失败`, 'error');
     } else {
-      const detail = res && res.error === 'timeout' ? '500ms 内未收到有效 getDeviceInfos 响应' : '收到数据但未识别为 ESP 设备';
+      const detail = res && res.error === 'timeout' ? '1200ms 内未收到有效 getDeviceInfos 响应' : '收到数据但未识别为 ESP 设备';
       setSerialRowStatus(path, '非ESP', detail, { status: 'non-esp' });
       if (manualRetry) showNotification(`串口 ${path} 不是 ESP 设备`, 'warning');
     }
@@ -292,7 +292,7 @@ async function showSerialScanModal() {
         <h3>串口设备扫描</h3>
         ${modalCloseButton('closeSerialScanX')}
       </div>
-      <div class="serial-modal-sub">自动扫描全部串口，最多同时并发 ${SERIAL_SCAN_MAX_CONCURRENCY} 个；发送 getDeviceInfos，500ms 内返回有效信息则识别为设备</div>
+      <div class="serial-modal-sub">自动扫描全部串口，最多同时并发 ${SERIAL_SCAN_MAX_CONCURRENCY} 个；发送 getDeviceInfos，1200ms 内返回有效信息则识别为设备</div>
       <div id="serialScanList" class="serial-list"></div>
       <div class="serial-modal-footer">
         <div id="serialScanProgress" class="serial-progress">正在获取串口列表...</div>

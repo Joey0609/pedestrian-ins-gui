@@ -134,6 +134,16 @@
         <div id="track-legend"></div>
       </aside>
     </div>
+    <div id="page-navigation" class="page navigation-page">
+      <div id="navigation-map" class="navigation-map"></div>
+      <canvas id="navigation-curve" class="navigation-curve"></canvas>
+      <div class="navigation-toolbar">
+        <strong>纯惯导模式</strong>
+        <label><input type="checkbox" id="navigation-use-gnss"> 使用 GNSS 信息</label>
+        <button type="button" id="navigation-map-settings">高德地图设置</button>
+        <span id="navigation-status">等待设备数据</span>
+      </div>
+    </div>
     <!-- Device detail pages container - dynamically created iframes -->
     <div id="device-pages-container"></div>
   </div>
@@ -155,6 +165,7 @@
         </svg>
         <span>设备轨迹</span>
       </button>
+      <button data-page="navigation" class="page-tab"><span>纯惯导（GNSS）</span></button>
       <div id="device-tabs"></div>
     </div>
     <div class="bottombar-info">

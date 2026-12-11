@@ -4,22 +4,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // rootDir remains the application's original main.js directory, including packaged builds.
-function registerFileIpc({ ipcMain, shell, rootDir }) {
+function registerFileIpc({ ipcMain, shell, dialog, getWindow, rootDir }) {
   ipcMain.on('open-url', (event, url) => {
     shell.openExternal(url);
   });
 
-  ipcMain.handle('save-recording-files', async (event, { files }) => {
+  ipcMain.handle('select-recording-folder', async (_event, current) => {
+    const options = { properties: ['openDirectory', 'createDirectory'], defaultPath: current || path.join(rootDir, 'dataLogger') };
+    const owner = getWindow();
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+    return result.canceled ? null : result.filePaths[0];
+  });
+
+  ipcMain.handle('save-recording-files', async (event, { files, folder }) => {
     try {
-      const dataLoggerPath = path.join(rootDir, 'dataLogger');
-      if (!fs.existsSync(dataLoggerPath)) {
-        fs.mkdirSync(dataLoggerPath, { recursive: true });
-      }
+      const dataLoggerPath = folder ? path.resolve(folder) : path.join(rootDir, 'dataLogger');
+      await fs.promises.mkdir(dataLoggerPath, { recursive: true });
 
       const savedFiles = [];
       for (const file of files) {
+        if (typeof file.name !== 'string' || path.basename(file.name) !== file.name || !file.name.endsWith('.csv')) {
+          throw new Error('无效的录制文件名');
+        }
         const filePath = path.join(dataLoggerPath, file.name);
-        fs.writeFileSync(filePath, file.content, 'utf8');
+        await fs.promises.writeFile(filePath, file.content, 'utf8');
         savedFiles.push({
           name: file.name,
           path: filePath,

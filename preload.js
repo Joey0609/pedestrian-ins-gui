@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   broadcastCmd: (cmdObj) => ipcRenderer.send('broadcast-cmd', JSON.stringify(cmdObj)),
   sendWSCommand: (opts) => ipcRenderer.send('send-ws-command', opts),
   saveRecordingFiles: (opts) => ipcRenderer.invoke('save-recording-files', opts),
+  selectRecordingFolder: (current) => ipcRenderer.invoke('select-recording-folder', current),
+  readGnssStatus: (host) => ipcRenderer.invoke('read-gnss-status', host),
   openFile: (filePath) => ipcRenderer.send('open-file', filePath),
   openFolder: (folderPath) => ipcRenderer.send('open-folder', folderPath),
   listConnections: () => ipcRenderer.invoke('list-connections'),
