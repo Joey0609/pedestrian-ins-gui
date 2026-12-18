@@ -86,6 +86,10 @@ export function sessionControls({page,electronAPI,dialogs,showNotification,start
    move(timeline.time+(now-last)*Number(speed.value));last=now;
   },80);
  };
+ const restart=document.createElement('button');
+ restart.className='spaceRestart';restart.innerHTML=icon('undo')+'重播';
+ restart.onclick=()=>{pause();clearTimeout(pending);move(0);play.click()};
+ speed.after(restart);
  let pending;
  seek.oninput=()=>{
   pause();clearTimeout(pending);

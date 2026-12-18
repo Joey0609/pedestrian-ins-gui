@@ -1,3 +1,4 @@
+import {createSpaceView} from './space-view.js';
 import {sessionControls} from './relay-controls.js';
 import {icon} from './studio-icons.js';
 import {escapeHtml as esc} from './utils.js';
@@ -32,7 +33,7 @@ function diagnostics(d){
 export function createNavigationMode({electronAPI,dialogs,showNotification}){
  const liveDevices=new Map(),layers=new Set(['imu','rtk']);
  let devices=liveDevices,review,record,liveTarget,liveMode;
- let timer,plot,page,target,mode='auto',pending=false,options='';
+ let space,timer,plot,page,target,mode='auto',pending=false,options='';
  const selected=()=>[...devices.values()].filter(d=>!target.value||d.id===target.value);
  function request(){
   if(pending||!page.classList.contains('active'))return;
@@ -93,12 +94,12 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
       d.track=startTrack(frame,source);d.visible=true;
       if(d.frame.receivedAt>frame.receivedAt)appendFrame(d.track,d.frame);
      }
-     mode='auto';plot.reset();render();
+     mode='auto';space.reset();plot.reset();render();
     });
    }
    for(const [d,t] of plan)d.track=t;
    for(const d of list)d.visible=true;
-   mode='auto';plot.reset();render();
+   mode='auto';space.reset();plot.reset();render();
   }
   if(!waiting.length)return commit();
   const ok=waiting.every(d=>live(d)?.gp21.valid);
@@ -134,26 +135,31 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
     if(geo&&!t.origin){local++;continue}
     let first=true;
     for(const key of sources){
-     if(!layers.has(key)||!t[key].points.length)continue;
+     if(!layers.has(key)||(!t[key].points.length&&!review?.profile(d.id+'/'+key)?.length))continue;
      const points=key==='imu'?visiblePoints(t.imu.points,cutoff):t[key].points;
      if(points.length<t[key].points.length)more=true;
-     if(!points.length)continue;
+     if(!points.length){
+      if(review)lines.push({id:d.id+'/'+key,key,title:(only?'':name+' · ')+label[key],points});
+      continue;
+     }
      if(key==='imu')shown=points.at(-1);
-     lines.push({key,name:first?name:'',points,stale:!f?.[key].valid||t[key].gap});
+     lines.push({id:d.id+'/'+key,hold:key==='imu'&&f?.hold,estimated:review?.estimated,tag:first?name:'',title:(only?'':name+' · ')+label[key],key,name:first?name:'',points,stale:!f?.[key].valid||t[key].gap});
      first=false;
     }
     // GP21 可独立于手机持续定位。关闭其历史图层时仍保留兜底位置。
     if(f?.gp21.valid&&!layers.has('gp21')&&t.origin&&!f.rtk.fixed&&(!f.imu.valid||first)){
      const point=t.gp21.points.at(-1);
-     if(point)lines.push({key:'gp21',name,points:[{...point,gap:true}]});
+     if(point)lines.push({id:d.id+'/fallback',marker:true,key:'gp21',name,points:[{...point,gap:true}]});
     }
    }else if(f&&geo){
     const p=locationOf(f);
-    if(p)lines.push({key:p===f.rtk?'rtk':'gp21',name,points:[{geo:mercator(p),gap:true}]});
+    if(p)lines.push({id:d.id+'/marker',marker:true,key:p===f.rtk?'rtk':'gp21',name,points:[{geo:mercator(p),gap:true}]});
    }
   }
   if(more&&!review&&!timer)timer=setTimeout(()=>{timer=null;request()},33);
-  const result=plot.draw(lines,geo);
+  const fallback=space.draw(lines.map(l=>({...l,name:l.title||l.name,profile:review?.profile(l.id),
+    color:{imu:'#3478f6',rtk:'#12a786',gp21:'#e89132'}[l.key]})),geo,review?[0,review.duration,review.time]:null);
+  const result=fallback?plot.draw(lines,geo):{credit:'',px:0,scale:'',follow:space.following()};
   if(!result)return;
   $('map-scale').style.width=result.px+'px';$('map-scale').textContent=result.scale;
   $('nav-credit').textContent=result.credit;
@@ -198,17 +204,21 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    swap:timeline=>{
     if(timeline){liveTarget=target.value;liveMode=mode}
     review=timeline;devices=timeline?.devices||liveDevices;
-    target.value='';mode=timeline?'auto':liveMode;plot.reset();render();
+    target.value='';mode=timeline?'auto':liveMode;space.reset();plot.reset();render();
     if(!timeline&&devices.has(liveTarget)){target.value=liveTarget;render()}
    }
   });
   plot=createPlot($('navigation-curve'),request);
-  target.onchange=()=>{mode='auto';plot.reset()};
+  space=createSpaceView(page,request,t=>{
+   if(!review)return;
+   $('nav-seek').value=t;$('nav-seek').onchange();
+  },electronAPI);
+  target.onchange=()=>{mode='auto';space.reset();plot.reset()};
   $('nav-show').onclick=()=>{
    const list=selected();
    if(list.every(d=>d.visible)){
     for(const d of list)d.visible=false;
-    plot.reset();render();
+    space.reset();plot.reset();render();
    }else show(list);
   };
   $('clear-map').onclick=()=>{
@@ -216,7 +226,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    dialogs.showConfirmation('清空轨迹','将清除 '+list.length+' 台终端的显示轨迹和起点。串口录制继续，设备状态保持不变。','清空',ok=>{
     if(!ok)return;
     for(const d of list){d.track=null;d.visible=false}
-    mode='auto';plot.reset();render();
+    mode='auto';space.reset();plot.reset();render();
    });
   };
   for(const k of sources)$('nav-'+k).onchange=e=>{
@@ -225,16 +235,16 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    else {e.target.checked=true;showNotification('至少保留一个图层','warning')}
    request();
   };
-  $('geo-mode').onclick=()=>{mode='auto';plot.reset()};
-  $('metric-mode').onclick=()=>{mode='metric';plot.reset()};
-  $('nav-panel').onclick=()=>{$('nav-info').hidden=!$('nav-info').hidden;request()};
+  $('geo-mode').onclick=()=>{mode='auto';space.reset();plot.reset()};
+  $('metric-mode').onclick=()=>{mode='metric';space.reset();plot.reset()};
+  $('nav-panel').onclick=space.diagnostics;
   const shell=page.querySelector('.mapShell');
   $('nav-full').onclick=()=>{shell.classList.toggle('expanded');request()};
   document.addEventListener('keydown',e=>{if(e.key==='Escape')shell.classList.remove('expanded')});
-  $('nav-follow').onclick=plot.follow;
-  $('map-fit').onclick=plot.fit;
-  $('nav-plus').onclick=()=>plot.zoom(1.5);
-  $('nav-minus').onclick=()=>plot.zoom(1/1.5);
+  $('nav-follow').onclick=()=>space.custom()?space.toggleFollow():plot.follow();
+  $('map-fit').onclick=()=>space.custom()?space.fit():plot.fit();
+  $('nav-plus').onclick=()=>space.custom()?space.zoom(1.5):plot.zoom(1.5);
+  $('nav-minus').onclick=()=>space.custom()?space.zoom(1/1.5):plot.zoom(1/1.5);
   $('nav-credit').onclick=plot.retry;
   new ResizeObserver(request).observe($('navigation-curve'));
   window.addEventListener('relay-snapshot',e=>refresh(e.detail));

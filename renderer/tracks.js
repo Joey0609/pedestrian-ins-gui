@@ -1,3 +1,4 @@
+import {createSpaceView} from './space-view.js';
 import {icon} from './studio-icons.js';
 import { onThemeChange } from './theme.js';
 
@@ -244,6 +245,23 @@ function initialize() {
   const ctx = canvas.getContext('2d');
   const page = document.getElementById('page-device-track');
 
+  const spatial=createSpaceView(page,scheduleDraw,t=>{
+    const [a,b]=range();
+    if(b>a){seek.value=1000*(t-a)/(b-a);seek.oninput()}
+  });
+  const speed=document.createElement('select');
+  speed.setAttribute('aria-label','回放倍速');
+  for(const n of [.5,1,2,4,8])speed.add(new Option(n+'×',n,false,n===1));
+  document.getElementById('track-total').after(speed);
+  const restart=document.createElement('button');
+  restart.className='spaceRestart';restart.innerHTML=icon('undo')+'重播';
+  restart.onclick=startReplay;speed.after(restart);
+  speed.onchange=()=>{
+    if(!replay.active)return;
+    const k=(replay.paused?replay.elapsed:performance.now()-replay.startedAt)/replay.duration;
+    replay.duration=Math.max(1,(replay.t1-replay.t0)/Number(speed.value));
+    replay.elapsed=k*replay.duration;replay.startedAt=performance.now()-replay.elapsed;scheduleDraw();
+  };
   function resizeCanvas() {
     const w = Math.max(1, Math.round(canvas.clientWidth));
     const h = Math.max(1, Math.round(canvas.clientHeight));
@@ -468,7 +486,7 @@ function initialize() {
     return [Math.min(...nonempty.map(t=>t[0].t)),Math.max(...nonempty.map(t=>t.at(-1).t))]
   }
   seek.oninput=()=>{
-    const [t0,t1]=range(),duration=Math.max(2500,Math.min(20000,t1-t0));
+    const [t0,t1]=range(),duration=Math.max(1,(t1-t0)/Number(speed.value));
     replay={active:+seek.value<1000,paused:+seek.value<1000,t0,t1,duration,elapsed:duration*seek.value/1000};
     setReplayButton(false);scheduleDraw()
   };
@@ -490,8 +508,7 @@ function initialize() {
   function render() {
     resizeCanvas();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawBackground();
-    drawMetricGrid();
+
 
     const cutoff = replayCutoff();
     const [t0,t1]=replay.active?[replay.t0,replay.t1]:range();
@@ -503,6 +520,16 @@ function initialize() {
       if (b === selectedIp) return -1;
       return 0;
     });
+    const series=[];
+    for(const ip of order){
+      if(trackVisible[ip]===false)continue;
+      const points=visiblePoints(ip,cutoff);if(!points?.length)continue;
+      const origin=getOrigin(ip);
+      series.push({id:ip,name:getDeviceName(ip),color:trackColors[ip]||palette.series[0],points,profile:displayed(ip),ox:origin.x,oy:origin.y});
+    }
+    if(!spatial.draw(series,false,[t0,t1,cutoff??t1]))return;
+    drawBackground();
+    if(spatial.grid())drawMetricGrid();
     order.forEach((ip) => {
       if (trackVisible[ip] === false) return;
       const pts = visiblePoints(ip, cutoff);
@@ -532,7 +559,7 @@ function initialize() {
     const btn = document.getElementById('track-replay');
     if (!btn) return;
     btn.classList.toggle('active', !!active);
-    btn.innerHTML=icon(active?'pause':'play')+(active?'暂停':'回放');
+    btn.innerHTML=icon(active?'pause':'play');
     btn.title = active ? '暂停/继续回放（空格）' : '回放轨迹（空格）';
   }
 
@@ -542,7 +569,7 @@ function initialize() {
       active: true, paused: false, startedAt: performance.now(), elapsed: 0,
       t0,t1,duration:1,
     };
-    replay.duration = Math.max(2500, Math.min(20000, replay.t1 - replay.t0));
+    replay.duration = Math.max(1,(replay.t1-replay.t0)/Number(speed.value));
     setReplayButton(true);
     scheduleDraw();
   }
@@ -750,8 +777,8 @@ function initialize() {
   });
   canvas.addEventListener('dblclick', (e) => { e.preventDefault(); fitToWindow(); });
 
-  document.getElementById('track-zoom-in')?.addEventListener('click', () => { trackScale = Math.min(1200, trackScale * 1.25); scheduleDraw(); });
-  document.getElementById('track-zoom-out')?.addEventListener('click', () => { trackScale = Math.max(0.2, trackScale / 1.25); scheduleDraw(); });
+  document.getElementById('track-zoom-in')?.addEventListener('click', () => { if(spatial.custom())return spatial.zoom(1.25);trackScale = Math.min(1200, trackScale * 1.25); scheduleDraw(); });
+  document.getElementById('track-zoom-out')?.addEventListener('click', () => { if(spatial.custom())return spatial.zoom(.8);trackScale = Math.max(0.2, trackScale / 1.25); scheduleDraw(); });
   document.getElementById('track-fit')?.addEventListener('click', () => fitToWindow());
   document.getElementById('fit-window')?.addEventListener('click', () => fitToWindow());
   document.getElementById('track-replay')?.addEventListener('click', () => toggleReplayPause());
@@ -806,13 +833,15 @@ function initialize() {
     rafId = 0;
     if (page && !page.classList.contains('active')) return;
     render();
-    if (!replay.paused) scheduleDraw();
+    if (replay.active&&!replay.paused) scheduleDraw();
   }
 
   window.drawTracks = () => { scheduleDraw(); };
   window.drawTracksScene = () => { scheduleDraw(); };
 
   function fitToWindow() {
+    spatial.reset();
+    if(spatial.custom())return;
     const pts = [];
     Object.keys(tracks).forEach((ip) => {
       const origin = getOrigin(ip);
@@ -965,7 +994,8 @@ function setToe(ip,degrees){toe.set(ip,degrees);alignment.delete(ip)}
 function recordPosition(ip, data) {
   if (!data.displacement || !Array.isArray(data.displacement) || !data.displacement[0]) return;
   const displacement = data.displacement[0];
-  const [rawX,rawY]=displacement;
+  const [rawX,rawY,rawZ]=displacement;
+  const z=Number.isFinite(rawZ)?rawZ:null;
   if(!Number.isFinite(rawX)||!Number.isFinite(rawY))return;
   const angle=data.anchor_locked&&Number.isFinite(data.mag_north_align_deg)?data.mag_north_align_deg:(toe.get(ip)||0);
   const a=angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
@@ -989,13 +1019,14 @@ function recordPosition(ip, data) {
   }
   const prev = tracks[ip].length ? tracks[ip][tracks[ip].length - 1] : null;
   const shouldStore = !prev || !isFinite(prev.x) || !isFinite(prev.y)
-    || Math.hypot(x - prev.x, y - prev.y) > MIN_TRACK_POINT_DISTANCE;
+    || (z===null)!==(prev.z===null)
+    || Math.hypot(x-prev.x,y-prev.y,z!=null&&prev.z!=null?z-prev.z:0)>MIN_TRACK_POINT_DISTANCE;
   if (!shouldStore) return;
 
   let yaw = NaN;
   if (Array.isArray(data.eular) && data.eular[0] && isFinite(data.eular[0][2])) yaw = data.eular[0][2];
   const distance=prev?prev.distance+Math.hypot(x-prev.x,y-prev.y):0;
-  tracks[ip].push({ rawX,rawY,x, y, yaw,distance,t:Date.now() });
+  tracks[ip].push({ rawX,rawY,x,y,z,yaw,distance,t:Date.now() });
   if (tracks[ip].length > MAX_TRACK_POINTS) tracks[ip] = tracks[ip].slice(-MAX_TRACK_POINTS);
 
   const now = Date.now();

@@ -82,3 +82,38 @@ test('批内弯曲里程、平滑显示、锁锚与保活',()=>{
  assert.equal(t.imu.points.length,5);assert.ok(Math.abs(t.imu.meters-4)<1e-8);
  assert.equal(t.imu.points.at(-1).y,3);
 });
+
+import {spatialStats} from '../renderer/space-view.js';
+import {extent} from '../renderer/spatial-plot.js';
+
+test('三路独立高度基准、锁锚不旋转高度，失锁后分段归零',()=>{
+ const sample=(n,locked=false)=>{
+  const f=frame(n,n,0,locked);
+  f.imu.z=2*n;f.rtk.alt=30+n;f.gp21.alt=60-n;return f;
+ };
+ const t=startTrack(sample(1),'rtk');
+ appendFrame(t,sample(2,true));
+ assert.deepEqual([t.imu,t.rtk,t.gp21].map(l=>l.points.at(-1).z),[2,1,-1]);
+ appendFrame(t,sample(3));
+ assert.equal(t.imu.points.at(-1).z,0);
+ assert.equal(t.imu.points.at(-1).gap,true);
+ assert.equal(t.rtk.points.at(-1).z,2);
+});
+test('空间里程保留垂直运动，缺帧处断线，缺失高度不伪造爬升',()=>{
+ const pts=[{x:0,y:0,z:0,time:0},{x:0,y:0,z:3,time:1000},{gap:true,x:20,y:0,z:10,time:2000},{x:23,y:4,z:10,time:3000}];
+ assert.deepEqual(spatialStats(pts),[5,8,3,5]);
+ assert.deepEqual(spatialStats(pts.map(p=>({...p,z:null}))),[5,null,null,5]);
+ assert.ok(extent([{points:pts}]).hi[2]>=10);
+});
+test('完整高度曲线与回放分离，保活不增加高度点，回拖不带入未来位置',()=>{
+ const rows=[0,1,2,3].map(n=>{
+  const f=frame(n,n,0);f.imu.z=3+n;f.hold=n===2;
+  return {port:'P',at:n*1000,frame:{...f,rac:7}};
+ });
+ const t=new Timeline(rows);
+ assert.deepEqual(t.profile('P/7/imu').map(p=>p.z),[0,1,3]);
+ assert.equal(t.devices.get('P/7').track.imu.points.length,1);
+ t.seek(3000);t.seek(1000);
+ assert.equal(t.devices.get('P/7').track.imu.points.at(-1).z,1);
+ t.setSmooth(true);assert.equal(t.profile('P/7/imu').at(-1).time,4000);
+});

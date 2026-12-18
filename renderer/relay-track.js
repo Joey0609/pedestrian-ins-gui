@@ -46,12 +46,14 @@ export function breakTrack(t){
  for(const k of sources)t[k].gap=true;
 }
 function add(l,p,time,origin){
+ if(Number.isFinite(p.altitude))l.baseZ??=p.altitude;
+ const z=Number.isFinite(p.altitude)?p.altitude-l.baseZ:null;
  const last=l.points.at(-1);
  const gap=l.gap||!last||time-last.time>3000;
  const d=gap?0:distance(last,p);
  l.meters+=d;
  l.speed=!gap&&time>last.time?d*1000/(time-last.time):null;
- l.points.push({...p,time,gap,meters:l.meters,speed:l.speed,geo:origin?mercator(geographic(p,origin)):null});
+ l.points.push({...p,z,time,gap,meters:l.meters,speed:l.speed,geo:origin?mercator(geographic(p,origin)):null});
  l.gap=false;
  // 仅限制实时绘制缓存，里程累计和串口原始录制独立。
  if(l.points.length>60000){l.points.splice(0,5000);l.points[0].gap=true}
@@ -69,7 +71,7 @@ export function appendFrame(t,f){
    const angle=imu.locked?imu.northDeg:0;
    const raw=rotate(point,-angle);
    if(!t.base||(!imu.locked&&t.locked)){
-    t.base=raw;t.segment=(t.segment||0)+1;t.imu.gap=true;
+    t.base=raw;t.imu.baseZ=undefined;t.segment=(t.segment||0)+1;t.imu.gap=true;
    }
    if(angle!==t.angle&&imu.locked){
     for(let i=t.imu.points.length-1;i>=0;i--){
@@ -82,7 +84,7 @@ export function appendFrame(t,f){
    }
    t.angle=angle;t.locked=imu.locked;
    const pts=t.imu.points;
-   add(t.imu,rotate({x:raw.x-t.base.x,y:raw.y-t.base.y},angle),sample,t.origin);
+   add(t.imu,{...rotate({x:raw.x-t.base.x,y:raw.y-t.base.y},angle),altitude:point.z},sample,t.origin);
    const current=pts.at(-1);
    current.segment=t.segment;
    current.rx=time;
@@ -99,7 +101,7 @@ export function appendFrame(t,f){
  }else if(!imu.valid)t.imu.gap=true;
  else t.imu.speed=null;
  for(const k of ['rtk','gp21']){
-  if(t.origin&&(k==='rtk'?f.rtk.fixed:f.gp21.valid))add(t[k],offset(f[k],t.origin),time,t.origin);
+  if(t.origin&&(k==='rtk'?f.rtk.fixed:f.gp21.valid))add(t[k],{...offset(f[k],t.origin),altitude:f[k].alt},time,t.origin);
   else t[k].gap=true;
  }
 }

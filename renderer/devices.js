@@ -360,6 +360,8 @@ async function listConns() {
 
 function bindFrameMessages() {
 window.addEventListener('message', (event) => {
+  // 地图在独立页面中运行，只有当前设备详情页可发送设备命令。
+  if(![...document.querySelectorAll('.device-iframe')].some(f=>f.contentWindow===event.source&&f.dataset.ip===currentPage))return;
   if(event.data?.type==='navigation-reset'){
     const frame=[...document.querySelectorAll('.device-iframe')].find(f=>f.contentWindow===event.source&&f.dataset.ip===currentPage);
     if(frame)reset.request(event.data.positionOnly===true,currentPage);

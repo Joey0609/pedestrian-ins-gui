@@ -20,6 +20,10 @@ function forwardDeviceEvents({ wsMgr, safeSendToRenderer }) {
 
 function registerDeviceIpc({ ipcMain, wsMgr, dialog, getWindow }) {
   require('./relay-session').register({ipcMain,wsMgr,dialog,getWindow});
+  ipcMain.handle('map-endpoint',event=>{
+    if(event.sender!==getWindow()?.webContents||event.senderFrame!==event.sender.mainFrame)return null;
+    return require('./map-host').endpoint();
+  });
   ipcMain.handle('relay-state',()=>wsMgr.router.snapshot());
   ipcMain.handle('relay-control',async (_event,{path,action})=>{
     try{

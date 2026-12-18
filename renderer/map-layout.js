@@ -8,7 +8,7 @@ export function mountMapLayout(){
   const page=$('page-device-track'),id='track';
   page.classList.add('mapPage');
   page.insertAdjacentHTML('afterbegin',`<div class="mapHeading"><h2>设备轨迹</h2>
-    <small>局部米制坐标 · 滚轮缩放，拖动平移</small><span class="mapPush"></span>
+    <small>局部米制坐标</small><span class="mapPush"></span>
     ${button('fit-top','aim','适应窗口','适应窗口')}
    </div><div class="mapShell"><div class="mapTools"><span class="mapPush"></span></div>
    <div class="mapBody"><div class="mapStack"></div></div>

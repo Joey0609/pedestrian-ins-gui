@@ -17,7 +17,47 @@ export class Timeline{
   this.index=0;this.time=0;
   this.seek(0);
  }
+ // 仅预取高程概览。平面位置、方向、在线状态仍严格由 seek 逐帧推进。
+ profile(id){
+  if(!this.profiles){
+   this.profiles=new Map();
+   const states=new Map(),step=Math.max(1,this.end/1800);
+   for(const {frame:f,at,port,initial,source} of this.rows){
+    const rac=port+'/'+f.rac;
+    if(!states.has(rac))states.set(rac,{local:(source||(f.rtk.fixed?'rtk':f.gp21.valid?'gp21':'local'))==='local'});
+    const state=states.get(rac);
+    for(const k of sources){
+     const key=rac+'/'+k,p=f[k];
+     if(!state[k]){state[k]={points:[],gap:true};this.profiles.set(key,state[k].points)}
+     const s=state[k];
+     if(state.seq!=null&&((f.seq-state.seq)&65535)!==1)s.gap=true;
+     if(k==='imu'){
+      if(!p.valid){s.gap=true;continue}
+      if(f.hold)continue;
+      if(!p.locked&&s.locked){s.base=undefined;s.gap=true}
+      s.locked=p.locked;
+     }else if(state.local||!(k==='rtk'?p.fixed:p.valid)){s.gap=true;continue}
+     const batch=k==='imu'&&!initial?(f.points??[p]):[p];
+     for(let i=0;i<batch.length;i++){
+      const alt=k==='imu'?batch[i].z:p.alt;
+      if(!Number.isFinite(alt)){s.gap=true;continue}
+      s.base??=alt;
+      const sample=k==='imu'?at-(f.version===2?p.ageMs:0)-(batch.length-1-i)*100:at;
+      const time=k==='imu'&&this.smooth?Math.max(at,1000+sample):at;
+      const gap=s.gap||sample-s.last>3000;
+      if(!gap&&s.points.length>1&&Math.floor(time/step)===Math.floor(s.points.at(-1).time/step)&&!s.points.at(-1).gap)
+       s.points.pop();
+      s.points.push({time,z:alt-s.base,gap});
+      s.gap=false;s.last=sample;
+     }
+    }
+    state.seq=f.seq;
+   }
+  }
+  return this.profiles.get(id);
+ }
  setSmooth(enabled){
+  this.profiles=null;
   this.smooth=enabled;this.duration=this.end+(enabled?1000:0);
   this.seek(this.time);
  }

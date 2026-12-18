@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onAppUpdateStatus: (cb) => ipcRenderer.on('app-update-status', (_event, data) => cb(data)),
   getSubnets: () => ipcRenderer.invoke('getSubnets'),
   relaySession: (action,data) => ipcRenderer.invoke('relay-session',action,data),
+  mapEndpoint: () => ipcRenderer.invoke('map-endpoint'),
   relayState: () => ipcRenderer.invoke('relay-state'),
   relayControl: (path, action) => ipcRenderer.invoke('relay-control',{path,action}),
   onRelayNotice: cb => ipcRenderer.on('relay-notice',(_event,data)=>cb(data)),
