@@ -1,15 +1,33 @@
-﻿import { onThemeChange } from './theme.js';
+import {icon} from './studio-icons.js';
+import { onThemeChange } from './theme.js';
 
 import { escapeHtml } from './utils.js';
 
 export function createTracks() {
+const hiddenUntil=new Map();
+let targetIds=()=>Object.keys(tracks);
+function displayed(ip){
+ const list=tracks[ip]||[],cut=hiddenUntil.get(ip);
+ if(cut==null)return list;
+ let a=0,b=list.length;
+ while(a<b){const m=(a+b)>>1;if(list[m].t<=cut)a=m+1;else b=m}
+ return list.slice(a)
+}
+function scopeIds(){return targetIds().filter(ip=>tracks[ip]&&trackVisible[ip]!==false)}
+function labelClear(){
+ const ids=scopeIds(),restore=ids.length&&ids.every(ip=>hiddenUntil.has(ip));
+ const b=document.getElementById('clear-visible'),label=restore?'恢复轨迹':'清空轨迹';
+ if(b&&b.textContent!==label)b.innerHTML=icon('undo')+label;
+ const panel=document.getElementById('clear-tracks');if(panel)panel.textContent=label
+}
+
 const MAX_TRACK_POINTS = 12000; // Maximum points per track to prevent memory issues
 const MIN_TRACK_POINT_DISTANCE = 0.03; // Only store new point if distance to previous point is greater than 3cm
 const ORIGIN_STORAGE_KEY = 'wj.track-origins';
 const CHIP_REFRESH_MS = 400;
 const PULSE_MS = 1500;
 const TRACK_SERIES_TOKENS = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
-const PAD = { left: 44, right: 18, top: 16, bottom: 88 };
+const PAD = {left:32,right:12,top:12,bottom:28};
 
 // ---------------------------------------------------------------------------
 // Colours come from the theme tokens; Canvas 2D cannot resolve var(), so they
@@ -41,7 +59,7 @@ function readCanvasPalette() {
     gridMajor: readToken('--track-grid-major', '--viz-grid'),
     text: readToken('--viz-text', '--text-secondary'),
     muted: readToken('--text-tertiary', '--text-secondary'),
-    series: TRACK_SERIES_TOKENS.map((token) => readToken(token, '--primary')),
+    series: ['#3478f6','#12a786','#e89132','#9068dd',...TRACK_SERIES_TOKENS.slice(4).map(token=>readToken(token,'--primary'))],
   };
 }
 
@@ -238,6 +256,11 @@ function initialize() {
 
   // A quiet map surface with a metric grid anchored to world coordinates.
   function drawBackground() {
+    const dark=document.documentElement.dataset.theme==='dark';
+    palette.background=palette.tint=dark?'#1b2432':'#ffffff';
+    palette.gridMinor=dark?'#253144':'#f1f5fa';
+    palette.gridMajor=dark?'#344359':'#dee7f1';
+    palette.text=palette.muted=dark?'#a2b3ca':'#61738f';
     const wash = ctx.createLinearGradient(0, 0, cssW, cssH);
     wash.addColorStop(0, palette.background);
     wash.addColorStop(1, palette.tint);
@@ -300,21 +323,22 @@ function initialize() {
       ctx.textBaseline = 'middle';
       for (const { pos, value } of majorSet.ys) {
         if (Math.abs(value) < major / 100) continue;
-        if (pos > cssH - 96) continue; // keep clear of the bottom HUD
+        if (pos > cssH - 30) continue; // keep clear of the bottom HUD
         ctx.fillText(formatAxisValue(value, major), 8, pos);
       }
     }
   }
 
   function visiblePoints(ip, cutoffT) {
-    const all = tracks[ip];
+    const all = displayed(ip);
     if (!all || !all.length) return null;
     let start = 0;
     if (cutoffT !== null && cutoffT !== undefined) {
       let end = all.length;
       while (end > 0 && all[end - 1].t > cutoffT) end--;
       if (!end) return null;
-      return all.slice(0, end);
+      if(windowSec>0)while(start<end&&all[start].t<cutoffT-windowSec*1000)start++;
+      return all.slice(start,end);
     }
     if (windowSec > 0) {
       const lastT = all[all.length - 1].t;
@@ -396,7 +420,8 @@ function initialize() {
     ctx.fill();
 
     if (isFinite(head.yaw)) {
-      const angle = -head.yaw;
+      const prior=pts[Math.max(0,pts.length-5)];
+      const angle=prior&&pts.length>1?Math.atan2(prior.y-head.y,head.x-prior.x):-head.yaw*Math.PI/180;
       const len = 15;
       const tipX = last.x + Math.cos(angle) * len;
       const tipY = last.y + Math.sin(angle) * len;
@@ -435,6 +460,18 @@ function initialize() {
     ctx.fill();
   }
 
+  const seek=document.getElementById('track-seek');
+  const formatTime=ms=>[Math.floor(ms/60000),Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':');
+  function range(){
+    const nonempty=Object.keys(tracks).filter(ip=>trackVisible[ip]!==false).map(displayed).filter(t=>t.length);
+    if(!nonempty.length)return [0,0];
+    return [Math.min(...nonempty.map(t=>t[0].t)),Math.max(...nonempty.map(t=>t.at(-1).t))]
+  }
+  seek.oninput=()=>{
+    const [t0,t1]=range(),duration=Math.max(2500,Math.min(20000,t1-t0));
+    replay={active:+seek.value<1000,paused:+seek.value<1000,t0,t1,duration,elapsed:duration*seek.value/1000};
+    setReplayButton(false);scheduleDraw()
+  };
   function replayCutoff() {
     if (!replay.active) return null;
     if (replay.paused) {
@@ -457,6 +494,10 @@ function initialize() {
     drawMetricGrid();
 
     const cutoff = replayCutoff();
+    const [t0,t1]=replay.active?[replay.t0,replay.t1]:range();
+    seek.value=cutoff==null||t0===t1?1000:1000*(cutoff-t0)/(t1-t0);
+    document.getElementById('track-current').textContent=formatTime(Math.max(0,(cutoff??t1)-t0));
+    document.getElementById('track-total').textContent=formatTime(t1-t0);
     const order = Object.keys(tracks).sort((a, b) => {
       if (a === selectedIp) return 1;
       if (b === selectedIp) return -1;
@@ -491,16 +532,15 @@ function initialize() {
     const btn = document.getElementById('track-replay');
     if (!btn) return;
     btn.classList.toggle('active', !!active);
+    btn.innerHTML=icon(active?'pause':'play')+(active?'暂停':'回放');
     btn.title = active ? '暂停/继续回放（空格）' : '回放轨迹（空格）';
   }
 
   function startReplay() {
-    const all = Object.keys(tracks).flatMap((ip) => tracks[ip]);
-    if (!all.length) return;
-    const times = all.map((p) => p.t);
+    const [t0,t1]=range();if(!t1)return;
     replay = {
       active: true, paused: false, startedAt: performance.now(), elapsed: 0,
-      t0: Math.min(...times), t1: Math.max(...times), duration: 1,
+      t0,t1,duration:1,
     };
     replay.duration = Math.max(2500, Math.min(20000, replay.t1 - replay.t0));
     setReplayButton(true);
@@ -516,11 +556,13 @@ function initialize() {
       replay.elapsed = performance.now() - replay.startedAt;
       replay.paused = true;
     }
-    scheduleDraw();
+    setReplayButton(!replay.paused);scheduleDraw();
   }
+  setReplayButton(false);
 
   // ------------------------------------------------------------------ chips
   function refreshChips() {
+    labelClear();
     const box = document.getElementById('track-chips');
     if (!box) return;
     const ips = Object.keys(tracks);
@@ -539,9 +581,11 @@ function initialize() {
           <span class="track-chip-pos">--</span>
         `;
         chip.querySelector('.track-chip-ip').textContent = getDeviceName(ip);
-        chip.addEventListener('click', () => {
-          selectedIp = selectedIp === ip ? null : ip;
-          syncChipSelection();
+        chip.addEventListener('click', (event) => {
+          if(event?.shiftKey)selectedIp=selectedIp===ip?null:ip;
+          else trackVisible[ip]=trackVisible[ip]===false;
+          chip.classList.toggle('off',trackVisible[ip]===false);
+          labelClear();refreshLegend();syncChipSelection();
           scheduleDraw();
         });
         chip.addEventListener('mouseenter', () => { hoverIp = ip; scheduleDraw(); });
@@ -560,6 +604,7 @@ function initialize() {
       if (pos && last) pos.textContent = `(${(origin.x + last.x).toFixed(2)}, ${(origin.y + last.y).toFixed(2)})`;
       const dot = chip.querySelector('.track-chip-dot');
       if (dot) dot.style.background = trackColors[ip] || palette.series[0];
+      chip.classList.toggle('off',trackVisible[ip]===false);
       chip.classList.toggle('selected', ip === selectedIp);
     });
   }
@@ -603,7 +648,7 @@ function initialize() {
       if (trackVisible[ip] === false) return;
       if (selectedIp && ip !== selectedIp && hoverIp !== ip) return;
       const origin = getOrigin(ip);
-      const pts = tracks[ip];
+      const pts = visiblePoints(ip,replayCutoff())||[];
       const step = Math.max(1, Math.floor(pts.length / 4000));
       for (let i = 0; i < pts.length; i += step) {
         const p = worldToScreen(pts[i].x, pts[i].y, origin);
@@ -627,8 +672,8 @@ function initialize() {
     }
     const ip = hit.ip;
     const origin = getOrigin(ip);
-    const pts = tracks[ip];
-    const p = pts[hit.index];
+    const pts = visiblePoints(ip,replayCutoff())||[];
+    const p = pts[hit.index];if(!p)return;
     const prev = hit.index > 0 ? pts[hit.index - 1] : null;
     let speed = null;
     if (prev) {
@@ -711,11 +756,13 @@ function initialize() {
   document.getElementById('fit-window')?.addEventListener('click', () => fitToWindow());
   document.getElementById('track-replay')?.addEventListener('click', () => toggleReplayPause());
   document.getElementById('clear-tracks')?.addEventListener('click', () => {
-    tracks = {};
-    usedColors.clear();
-    trackColorIndex = {};
-    trackColorCustom = {};
-    selectedIp = null;
+    replay.active=false;replay.paused=false;setReplayButton(false);
+    const ids=scopeIds(),restore=ids.every(ip=>hiddenUntil.has(ip));
+    for(const ip of ids){
+      if(restore)hiddenUntil.delete(ip);
+      else hiddenUntil.set(ip,tracks[ip].at(-1)?.t??Date.now())
+    }
+    hoverPoint=null;showTooltip(null);
     refreshChips();
     refreshLegend();
     scheduleDraw();
@@ -769,7 +816,7 @@ function initialize() {
     const pts = [];
     Object.keys(tracks).forEach((ip) => {
       const origin = getOrigin(ip);
-      tracks[ip].forEach((p) => pts.push({ x: p.x + origin.x, y: p.y + origin.y }));
+      if(trackVisible[ip]!==false)displayed(ip).forEach((p) => pts.push({ x: p.x + origin.x, y: p.y + origin.y }));
     });
     resizeCanvas();
     const box = plotBox();
@@ -913,11 +960,24 @@ function refreshLegend() {
 // ---------------------------------------------------------------------------
 // Data intake
 // ---------------------------------------------------------------------------
+const toe=new Map(), alignment=new Map();
+function setToe(ip,degrees){toe.set(ip,degrees);alignment.delete(ip)}
 function recordPosition(ip, data) {
   if (!data.displacement || !Array.isArray(data.displacement) || !data.displacement[0]) return;
   const displacement = data.displacement[0];
-  const x = displacement[0];
-  const y = displacement[1];
+  const [rawX,rawY]=displacement;
+  if(!Number.isFinite(rawX)||!Number.isFinite(rawY))return;
+  const angle=data.anchor_locked&&Number.isFinite(data.mag_north_align_deg)?data.mag_north_align_deg:(toe.get(ip)||0);
+  const a=angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+  if(alignment.get(ip)!==angle){
+    for(const point of tracks[ip]||[]){
+      point.x=c*point.rawX-s*point.rawY;
+      point.y=s*point.rawX+c*point.rawY;
+    }
+    alignment.set(ip,angle);
+    apiRefs.scheduleDraw?.()
+  }
+  const x=c*rawX-s*rawY,y=s*rawX+c*rawY;
   if (typeof x !== 'number' || typeof y !== 'number' || isNaN(x) || isNaN(y)) return;
 
   let isNewTrack = false;
@@ -934,7 +994,8 @@ function recordPosition(ip, data) {
 
   let yaw = NaN;
   if (Array.isArray(data.eular) && data.eular[0] && isFinite(data.eular[0][2])) yaw = data.eular[0][2];
-  tracks[ip].push({ x, y, yaw, t: Date.now() });
+  const distance=prev?prev.distance+Math.hypot(x-prev.x,y-prev.y):0;
+  tracks[ip].push({ rawX,rawY,x, y, yaw,distance,t:Date.now() });
   if (tracks[ip].length > MAX_TRACK_POINTS) tracks[ip] = tracks[ip].slice(-MAX_TRACK_POINTS);
 
   const now = Date.now();
@@ -949,6 +1010,8 @@ function recordPosition(ip, data) {
 }
 
 function removeDevice(ip) {
+  hiddenUntil.delete(ip);
+  alignment.delete(ip);toe.delete(ip);
   if (!tracks[ip]) return;
   delete tracks[ip];
   delete trackColors[ip];
@@ -965,10 +1028,18 @@ subscribeToThemeChanges();
 
 return {
   initialize,
-  recordPosition,
+  resetOrigin(ip,positionOnly){
+    const old=toe.get(ip);
+    removeDevice(ip);
+    if(positionOnly&&old!=null)setToe(ip,old);
+    setOrigin(ip,0,0);
+  },
+  setToe,recordPosition,
   removeDevice,
   setOrigin,
   getOrigin,
+  setTargets(fn){targetIds=fn},
+  displayed,
   setNameResolver: (resolver) => { getDeviceName = resolver; },
   refreshNames: () => { if (apiRefs.refreshChips) apiRefs.refreshChips(); refreshLegend(); },
   getCacheData: () => ({ tracks, trackColors, trackVisible, trackOrigin, usedColors }),

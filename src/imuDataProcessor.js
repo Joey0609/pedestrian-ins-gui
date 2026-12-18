@@ -125,6 +125,10 @@
   })();
 
   function resolveLayout(protocol, type, size) {
+    // S3 全传感器帧。类型 2 与旧楼层扩展同长，当前固件明确使用磁锚布局。
+    if (protocol === 'all_sensors' && [200,136,128][type-1] === size) {
+      return {family:protocol, type, withFloor:false, anchor:true};
+    }
     const allowedFamilies = protocol === 'all_sensors' || protocol === 'bmi088'
       ? [protocol]
       : ['bmi088', 'all_sensors'];
@@ -186,7 +190,13 @@
         if (type === 1) result.stationary = [view.getUint8(offset++) !== 0];
         result.lis2mdl_ready = [view.getUint8(offset++) !== 0];
         result.bmp580_ready = [view.getUint8(offset++) !== 0];
-        if (layout.withFloor) {
+        if (layout.anchor) {
+          result.anchor_locked = view.getUint8(offset++) !== 0;
+          if (type !== 1) offset++;
+          result.delta_anchor_deg = scalar();
+          result.mag_declination_deg = scalar();
+          result.mag_north_align_deg = scalar();
+        } else if (layout.withFloor) {
           // The floor extension always starts at the end of the base layout
           // (184 / 128 / 112), after the reserved flag padding.
           const floorOffset = layout.baseSize;

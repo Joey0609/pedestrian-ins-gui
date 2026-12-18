@@ -1,127 +1,244 @@
-const SETTINGS_KEY = 'wj.default.navigation';
+import {sessionControls} from './relay-controls.js';
+import {icon} from './studio-icons.js';
+import {escapeHtml as esc} from './utils.js';
+import {createPlot} from './relay-canvas.js';
+import {sources,locationOf,mercator,startTrack,appendFrame,breakTrack,distance,visiblePoints} from './relay-track.js';
 
-export function createNavigationMode({ electronAPI, dialogs, showNotification, getTracks }) {
-  let settings = { key: '', securityCode: '', host: '', useGnss: false };
-  try { settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch (_) {}
-  let map = null;
-  let mapLoad = null;
-  let lastToken = '';
-  let points = [];
-  let line = null;
-  let marker = null;
-  let polling = false;
-  let firstPromptShown = false;
-  const page = document.getElementById('page-navigation');
-  const status = document.getElementById('navigation-status');
-  const checkbox = document.getElementById('navigation-use-gnss');
-  const curve = document.getElementById('navigation-curve');
-  const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  const setStatus = value => { status.textContent = value; };
+const $=id=>document.getElementById(id);
+const label={imu:'惯导',rtk:'RTK',gp21:'GP21',local:'局部'};
+const button=(id,key,title,text='')=>`<button id="${id}" title="${title}" aria-label="${title}">${icon(key)}${text}</button>`;
+const hex=n=>n.toString(16).padStart(8,'0').toUpperCase();
+const age=p=>p.ageMs==null?'未收到':(p.ageMs/1000).toFixed(1)+' s';
+const format=(n,unit)=>Number.isFinite(n)?n.toFixed(2)+' '+unit:'—';
+const caption=d=>d.path+' · RAC '+hex(d.rac);
 
-  function showSettings() {
-    dialogs.show(`<div class="modal-heading"><h3>高德地图与 GNSS 设置</h3><button id="nav-close" class="modal-close">×</button></div>
-      <p>首次使用请填写高德 Web JS API Key、安全密钥和提供 /api/gnss 的设备 IP。</p>
-      <label>API Key<input id="nav-key" style="width:100%" autocomplete="off"></label>
-      <label>安全密钥<input id="nav-security" style="width:100%" autocomplete="off"></label>
-      <label>GNSS 设备 IP<input id="nav-host" style="width:100%" placeholder="例如 192.168.4.1"></label>
-      <button id="nav-save" class="primary">保存</button>`);
-    const root = dialogs.content;
-    root.querySelector('#nav-key').value = settings.key;
-    root.querySelector('#nav-security').value = settings.securityCode;
-    root.querySelector('#nav-host').value = settings.host;
-    root.querySelector('#nav-close').addEventListener('click', dialogs.hide);
-    root.querySelector('#nav-save').addEventListener('click', async () => {
-      const key = root.querySelector('#nav-key').value.trim();
-      const securityCode = root.querySelector('#nav-security').value.trim();
-      const host = root.querySelector('#nav-host').value.trim();
-      if (!key || !securityCode || (host && (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || host.split('.').some(n => Number(n) > 255)))) {
-        showNotification('请填写 Key、安全密钥；设备 IP 应为有效 IPv4 地址', 'warning'); return;
-      }
-      const changed = key !== settings.key || securityCode !== settings.securityCode;
-      settings = { ...settings, key, securityCode, host };
-      save(); dialogs.hide();
-      if (changed) { map?.destroy(); map = null; mapLoad = null; document.getElementById('navigation-map').replaceChildren(); }
-      if (settings.useGnss) await ensureMap();
+function diagnostics(d){
+ const {imu,rtk,gp21}=d.frame;
+ const status=(p,value)=>!d.online?'断流':p.valid?value:p.ageMs>3000?'过期':'无效';
+ const row=(k,p,v)=>`<div><b>${label[k]}</b>${esc(status(p,v))}<small>${age(p)}</small></div>`;
+ return `<section><strong>${esc(caption(d))}</strong><span class="${d.online?'liveTag':''}">${d.online?'在线':'离线'}</span>
+ <p>${d.track?'起点 · '+label[d.track.source]+(d.visible?'':' · 已隐藏'):'未建立起点'}　手机 ${!d.online?'—':d.frame.phone?'在线':'离线'}</p>
+ ${row('imu',imu,d.frame.hold?'缓存保活':imu.locked?'锁锚 '+imu.northDeg.toFixed(1)+'°':'相对航向')}
+ ${row('rtk',rtk,rtk.fixName+' · '+rtk.sats+' 星')}
+ ${row('gp21',gp21,gp21.sats+' 星 · HDOP '+(gp21.hdop??'—'))}
+ <p>LoRa ${format(d.rate,'Hz')}　轨迹 ${format(d.pointRate,'Hz')}</p>
+ <div>${d.frame.initial?'起点快照':'本批 '+(d.frame.points?.length??0)+' / 10'}　利用率 ${format(d.utilization,'%')}</div>
+ <div>累计 ${d.count??0} 帧 · ${d.pointCount??0} 点　保活 ${d.holds??0}</div>
+ <div>IMU 异常 ${d.imuErrors??0}　缺帧率 ${format(d.count?100*d.lost/(d.lost+d.count):null,'%')}</div>
+ <p>${d.frame.batteryMv?format(d.frame.batteryMv/1000,'V'):'—'}　序号 ${esc(String(d.frame.seq))}</p>
+ 缺帧 ${d.lost??'—'}　重复 ${d.duplicates??'—'}　串口 CRC 错误 ${d.crc??'—'}</section>`;
+}
+
+export function createNavigationMode({electronAPI,dialogs,showNotification}){
+ const liveDevices=new Map(),layers=new Set(['imu','rtk']);
+ let devices=liveDevices,review,record,liveTarget,liveMode;
+ let timer,plot,page,target,mode='auto',pending=false,options='';
+ const selected=()=>[...devices.values()].filter(d=>!target.value||d.id===target.value);
+ function request(){
+  if(pending||!page.classList.contains('active'))return;
+  pending=true;requestAnimationFrame(()=>{pending=false;render()});
+ }
+ function receive(path,frame,snapshot=false){
+  const id=path+'/'+frame.rac;
+  let d=liveDevices.get(id);
+  if(!d){d={path,id,rac:frame.rac};liveDevices.set(id,d)}
+  if(snapshot&&d.frame&&frame.receivedAt<d.frame.receivedAt)return d;
+  if(!snapshot&&d.track)appendFrame(d.track,frame);
+  d.frame=frame;d.online=frame.online??true;
+  return d;
+ }
+ function refresh(ports){
+  const active=new Set();
+  for(const p of ports)for(const n of p.nodes){
+   const d=receive(p.path,n,true);
+   active.add(d);
+   Object.assign(d,{pointRate:n.pointRate,pointCount:n.pointCount,count:n.count,holds:n.holds,imuErrors:n.imuErrors,utilization:n.utilization,rate:n.rate,lost:n.lost,duplicates:n.duplicates,crc:p.stats.crcErrors});
+  }
+  for(const d of liveDevices.values()){
+   if(active.has(d))continue;
+   if(d.track){d.online=false;d.rate=0;breakTrack(d.track)}
+   else liveDevices.delete(d.id);
+  }
+  request();
+ }
+ function live(d){
+  if(!d.online)return null;
+  if(review)return d.frame;
+  const elapsed=Math.max(0,Date.now()-d.frame.receivedAt-(d.frame.elapsed||0));
+  const frame={...d.frame};
+  for(const k of sources){
+   const p=frame[k];
+   if(p.ageMs+elapsed>3000)frame[k]={...p,valid:false,fixed:false};
+  }
+  return frame;
+ }
+ function show(list,recording=false){
+  if(!list.length)return showNotification('请先连接 LoRa 终端','warning');
+  const todo=recording?list:list.filter(d=>!d.track);
+  const waiting=todo.filter(d=>!live(d)?.rtk.fixed);
+  function commit(choice){
+   const plan=[];
+   for(const d of todo){
+    const f=live(d);
+    const source=f?.rtk.fixed?'rtk':choice;
+    const track=f&&source&&startTrack(f,source);
+    if(!track||devices.get(d.id)!==d)return showNotification('定位状态已变化，请检查终端后重试','warning');
+    plan.push([d,track]);
+   }
+   if(recording){
+    return record(plan.map(([d,t])=>({port:d.path,rac:d.rac,source:t.source})),seeds=>{
+     for(const {port,frame,source} of seeds){
+      const d=liveDevices.get(port+'/'+frame.rac);
+      if(!d)continue;
+      d.track=startTrack(frame,source);d.visible=true;
+      if(d.frame.receivedAt>frame.receivedAt)appendFrame(d.track,d.frame);
+     }
+     mode='auto';plot.reset();render();
     });
+   }
+   for(const [d,t] of plan)d.track=t;
+   for(const d of list)d.visible=true;
+   mode='auto';plot.reset();render();
   }
+  if(!waiting.length)return commit();
+  const ok=waiting.every(d=>live(d)?.gp21.valid);
+  dialogs.show(`<div class="wjDialog originDialog"><h2>RTK 暂不可用于初始化</h2>
+   <p>${waiting.map(d=>esc(caption(d))).join('、')} 尚无 narrow_int 解。其他已固定的终端使用各自的 RTK 起点。</p>
+   <p>${ok?'使用 GP21 作为地理起点，或选择局部坐标。':'部分终端没有有效 GP21 定位，可单独选择终端，或使用局部坐标。'}局部轨迹从 (0, 0) 开始，恢复定位后不会自动迁移。</p>
+   <div class="action f"><button class="outline" id="waitFix">稍后再试</button><button class="outline" id="useLocal">局部坐标</button>
+   <button class="primary" id="useGP" ${ok?'':'disabled'}>使用 GP21</button></div></div>`);
+  $('waitFix').onclick=()=>dialogs.hide();
+  $('useGP').onclick=()=>{dialogs.hide();commit('gp21')};
+  $('useLocal').onclick=()=>{dialogs.hide();commit('local')};
+ }
+ function render(){
+  if(!page.classList.contains('active'))return;
+  const html=[...devices.values()].map(d=>`<option value="${esc(d.id)}">${esc(caption(d))}</option>`).join('');
+  if(options!==html){
+   options=html;const old=target.value;
+   target.innerHTML='<option value="">全部终端</option>'+html;
+   target.value=devices.has(old)?old:'';
+  }
+  const list=selected(),only=list.length===1?list[0]:null;
+  const hasGeo=d=>{const f=live(d);return d.visible?!!d.track.origin:!!f&&!!locationOf(f)};
+  const geo=mode!=='metric'&&list.some(hasGeo);
+  const lines=[];
+  const smooth=page.classList.contains('smoothRelay');
+  const cutoff=smooth?(review?.time??Date.now())-1000:Infinity;
+  let more=false,shown;
+  let local=0;
+  for(const d of list){
+   const f=live(d),t=d.track;
+   const name=only?'':hex(d.rac)+([...devices.values()].some(o=>o!==d&&o.rac===d.rac)?' '+d.path:'');
+   if(d.visible){
+    if(geo&&!t.origin){local++;continue}
+    let first=true;
+    for(const key of sources){
+     if(!layers.has(key)||!t[key].points.length)continue;
+     const points=key==='imu'?visiblePoints(t.imu.points,cutoff):t[key].points;
+     if(points.length<t[key].points.length)more=true;
+     if(!points.length)continue;
+     if(key==='imu')shown=points.at(-1);
+     lines.push({key,name:first?name:'',points,stale:!f?.[key].valid||t[key].gap});
+     first=false;
+    }
+    // GP21 可独立于手机持续定位。关闭其历史图层时仍保留兜底位置。
+    if(f?.gp21.valid&&!layers.has('gp21')&&t.origin&&!f.rtk.fixed&&(!f.imu.valid||first)){
+     const point=t.gp21.points.at(-1);
+     if(point)lines.push({key:'gp21',name,points:[{...point,gap:true}]});
+    }
+   }else if(f&&geo){
+    const p=locationOf(f);
+    if(p)lines.push({key:p===f.rtk?'rtk':'gp21',name,points:[{geo:mercator(p),gap:true}]});
+   }
+  }
+  if(more&&!review&&!timer)timer=setTimeout(()=>{timer=null;request()},33);
+  const result=plot.draw(lines,geo);
+  if(!result)return;
+  $('map-scale').style.width=result.px+'px';$('map-scale').textContent=result.scale;
+  $('nav-credit').textContent=result.credit;
+  $('nav-follow').classList.toggle('active',result.follow);
+  $('geo-mode').classList.toggle('active',geo);
+  $('metric-mode').classList.toggle('active',!geo);
+  $('nav-show').textContent=list.some(d=>!d.visible)?'显示轨迹':list.length?'隐藏轨迹':'显示轨迹';
+  $('nav-show').disabled=!list.length;
+  $('clear-map').disabled=!list.some(d=>d.track);
+  const f=only&&live(only),t=only?.visible&&only.track;
+  $('nav-hint').textContent=local?local+' 台局部轨迹仅在米制画布显示':!list.length?'请扫描串口并监听 LoRa 接收机':
+   !lines.length?(more?'平滑显示 · 缓冲中':'等待有效数据'):!geo&&list.length>1?'各终端以自身起点对齐':'';
+  $('navigation-status').textContent=only?(!f?'断流':t?'起点 · '+label[t.source]:f.rtk.valid?'RTK · '+f.rtk.fixName:f.gp21.valid?'GP21':'无定位'):
+   list.filter(d=>d.online).length+' / '+list.length+' 在线';
+  if(review)$('navigation-status').textContent='回放 · '+$('navigation-status').textContent;
+  const info=list.map(d=>diagnostics(d)).join('')||'<p>暂无终端</p>';
+  if($('nav-info').innerHTML!==info)$('nav-info').innerHTML=info;
+  const a=t&&(layers.has('imu')?shown:visiblePoints(t.imu.points,cutoff).at(-1)),b=t?.rtk?.points.at(-1);
+  const values=[a?a.meters:null,b?t.rtk.meters:null,a&&b&&f?.rtk.fixed&&f.imu.valid&&a.rx===b.time?distance(a,b):null,!review?.estimated&&f?.imu.valid&&!f.hold&&a?a.speed:null];
+  values.forEach((v,i)=>$('distance-'+i).textContent=format(v,i===3?'m/s':'m'));
+ }
 
-  async function ensureMap() {
-    if (map) { map.resize(); return map; }
-    if (!settings.key || !settings.securityCode) { showSettings(); return null; }
-    if (!mapLoad) mapLoad = new Promise((resolve, reject) => {
-      window._AMapSecurityConfig = { securityJsCode: settings.securityCode };
-      const script = document.createElement('script');
-      script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(settings.key)}`;
-      script.onload = () => {
-        try { map = new window.AMap.Map('navigation-map', { zoom: 15, viewMode: '2D' }); resolve(map); }
-        catch (error) { reject(error); }
-      };
-      script.onerror = () => reject(new Error('高德地图脚本加载失败'));
-      document.head.appendChild(script);
-    }).catch(error => { mapLoad = null; setStatus(error.message); return null; });
-    return mapLoad;
-  }
-
-  function renderCurve() {
-    if (!page.classList.contains('active') || settings.useGnss) return;
-    const bounds = curve.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const ratio = window.devicePixelRatio || 1;
-    curve.width = Math.round(bounds.width * ratio); curve.height = Math.round(bounds.height * ratio);
-    const ctx = curve.getContext('2d'); ctx.scale(ratio, ratio);
-    const dark = document.documentElement.dataset.theme === 'dark';
-    ctx.fillStyle = dark ? '#15181d' : '#f7f9fc'; ctx.fillRect(0, 0, bounds.width, bounds.height);
-    ctx.strokeStyle = dark ? 'rgba(180,195,215,.08)' : 'rgba(50,70,100,.08)';
-    for (let x = 0; x < bounds.width; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, bounds.height); ctx.stroke(); }
-    for (let y = 0; y < bounds.height; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(bounds.width, y); ctx.stroke(); }
-    const entries = Object.entries(getTracks()).filter(([, track]) => track.length);
-    const all = entries.flatMap(([, track]) => track);
-    if (!all.length) { setStatus('等待惯导轨迹'); return; }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const point of all) { minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x); minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y); }
-    const scale = Math.min((bounds.width - 100) / Math.max(5, maxX - minX), (bounds.height - 100) / Math.max(5, maxY - minY));
-    entries.forEach(([ip, track], index) => {
-      ctx.strokeStyle = ['#5288f5', '#ec8a48', '#55b99a', '#a37be8'][index % 4]; ctx.lineWidth = 2.5; ctx.beginPath();
-      track.forEach((point, i) => { const x = bounds.width / 2 + (point.x - (minX + maxX) / 2) * scale; const y = bounds.height / 2 - (point.y - (minY + maxY) / 2) * scale; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke();
-    });
-    setStatus(`${entries.length} 台设备 · 惯导曲线`);
-  }
-
-  async function pollGnss() {
-    if (!settings.useGnss || polling) return;
-    if (!settings.host) { setStatus('请填写 GNSS 设备 IP'); return; }
-    polling = true;
-    try {
-      const snapshot = await electronAPI.readGnssStatus(settings.host);
-      const nav = snapshot?.nav;
-      if (!nav?.fix_valid || !nav?.data_fresh || !nav?.position_seen || !Number.isFinite(nav.latitude_deg) || !Number.isFinite(nav.longitude_deg) || !Number.isFinite(nav.position_age_ms) || nav.position_age_ms > 3000) { setStatus('GNSS 无有效新鲜定位'); return; }
-      const token = `${snapshot.device?.uptime_ms - nav.position_age_ms}:${nav.latitude_deg}:${nav.longitude_deg}`;
-      if (token === lastToken) return;
-      const activeMap = await ensureMap(); if (!activeMap) return;
-      window.AMap.convertFrom([nav.longitude_deg, nav.latitude_deg], 'gps', (state, result) => {
-        if (state !== 'complete' || result?.info !== 'ok' || !settings.useGnss) { setStatus('坐标转换失败'); return; }
-        const position = result.locations[0]; lastToken = token;
-        points.push(position); if (points.length > 12000) points = points.slice(-12000);
-        if (!line) line = new window.AMap.Polyline({ path: points, strokeColor: '#5288f5', strokeWeight: 5, map: activeMap });
-        else line.setPath(points);
-        if (!marker) marker = new window.AMap.Marker({ position, map: activeMap }); else marker.setPosition(position);
-        activeMap.setCenter(position); setStatus(`GNSS 已定位 · ${nav.used_satellites ?? '—'} 颗卫星`);
-      });
-    } catch (error) { setStatus(`GNSS 连接失败：${error.message}`); }
-    finally { polling = false; }
-  }
-
-  function initialize() {
-    checkbox.checked = !!settings.useGnss;
-    page.classList.toggle('using-gnss', !!settings.useGnss);
-    checkbox.addEventListener('change', async () => { settings.useGnss = checkbox.checked; save(); page.classList.toggle('using-gnss', settings.useGnss); if (settings.useGnss) { if (!settings.host) showSettings(); await ensureMap(); } else renderCurve(); });
-    document.getElementById('navigation-map-settings').addEventListener('click', showSettings);
-    window.addEventListener('resize', resize);
-    setInterval(() => { if (page.classList.contains('active')) { if (settings.useGnss) pollGnss(); else renderCurve(); } }, 1000);
-  }
-  function resize() {
-    if (!firstPromptShown && (!settings.key || !settings.securityCode)) { firstPromptShown = true; showSettings(); return; }
-    if (settings.useGnss) ensureMap(); else renderCurve();
-  }
-  return { initialize, resize };
+ function initialize(){
+  page=$('page-navigation');page.classList.add('mapPage');
+  page.innerHTML=`<div class="mapHeading"><h2>导航地图</h2>
+   <select id="nav-target" aria-label="LoRa 终端"><option value="">全部终端</option></select>
+   <span class="mapPush"></span><button id="nav-show">显示轨迹</button>
+   ${button('clear-map','undo','仅清空选中终端的显示轨迹','清空轨迹')}
+   <div class="mapModes">${button('geo-mode','map','地理坐标','地图')}${button('metric-mode','grid','局部坐标','米制画布')}</div></div>
+   <div class="mapShell"><div class="mapTools">
+   ${sources.map(k=>`<label><input type="checkbox" id="nav-${k}" ${layers.has(k)?'checked':''}>${label[k]}</label>`).join('')}
+   <span class="mapPush"></span><span id="navigation-status"></span>
+   ${button('nav-follow','target','跟随终端')}${button('nav-panel','terminal','终端详情')}${button('nav-full','expand','全屏')}</div>
+   <div class="relayBody"><div class="mapBody"><canvas id="navigation-curve"></canvas>
+   <div class="north">N<span>▲</span></div><div id="map-scale"></div><div id="nav-hint"></div>
+   <button id="nav-credit"></button><div class="mapStack">${button('nav-plus','plus','放大')}${button('nav-minus','minus','缩小')}${button('map-fit','aim','适应窗口')}</div></div>
+   <aside id="nav-info"></aside></div>
+   <div class="mapFooter">${['惯导里程','RTK 里程','水平偏差','惯导速度'].map((v,i)=>`<div>${v}<b id="distance-${i}">—</b></div>`).join('')}</div></div>`;
+  target=$('nav-target');
+  record=sessionControls({page,electronAPI,dialogs,showNotification,request,
+   start:()=>show(selected().filter(d=>d.online),true),
+   swap:timeline=>{
+    if(timeline){liveTarget=target.value;liveMode=mode}
+    review=timeline;devices=timeline?.devices||liveDevices;
+    target.value='';mode=timeline?'auto':liveMode;plot.reset();render();
+    if(!timeline&&devices.has(liveTarget)){target.value=liveTarget;render()}
+   }
+  });
+  plot=createPlot($('navigation-curve'),request);
+  target.onchange=()=>{mode='auto';plot.reset()};
+  $('nav-show').onclick=()=>{
+   const list=selected();
+   if(list.every(d=>d.visible)){
+    for(const d of list)d.visible=false;
+    plot.reset();render();
+   }else show(list);
+  };
+  $('clear-map').onclick=()=>{
+   const list=selected().filter(d=>d.track);
+   dialogs.showConfirmation('清空轨迹','将清除 '+list.length+' 台终端的显示轨迹和起点。串口录制继续，设备状态保持不变。','清空',ok=>{
+    if(!ok)return;
+    for(const d of list){d.track=null;d.visible=false}
+    mode='auto';plot.reset();render();
+   });
+  };
+  for(const k of sources)$('nav-'+k).onchange=e=>{
+   if(e.target.checked)layers.add(k);
+   else if(layers.size>1)layers.delete(k);
+   else {e.target.checked=true;showNotification('至少保留一个图层','warning')}
+   request();
+  };
+  $('geo-mode').onclick=()=>{mode='auto';plot.reset()};
+  $('metric-mode').onclick=()=>{mode='metric';plot.reset()};
+  $('nav-panel').onclick=()=>{$('nav-info').hidden=!$('nav-info').hidden;request()};
+  const shell=page.querySelector('.mapShell');
+  $('nav-full').onclick=()=>{shell.classList.toggle('expanded');request()};
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')shell.classList.remove('expanded')});
+  $('nav-follow').onclick=plot.follow;
+  $('map-fit').onclick=plot.fit;
+  $('nav-plus').onclick=()=>plot.zoom(1.5);
+  $('nav-minus').onclick=()=>plot.zoom(1/1.5);
+  $('nav-credit').onclick=plot.retry;
+  new ResizeObserver(request).observe($('navigation-curve'));
+  window.addEventListener('relay-snapshot',e=>refresh(e.detail));
+  electronAPI.onRelayFrame(({path,frame})=>{receive(path,frame);request()});
+ }
+ return {initialize,resize:render};
 }

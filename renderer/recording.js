@@ -3,6 +3,8 @@ import { escapeHtml } from './utils.js';
 
 export function createRecording({ electronAPI, dialogs, showNotification }) {
 let recording = false;
+let recordingClock;
+let timing=new Map();
 // Recording data storage
 let recordingData = {}; // { ip: { sensorIndex: [rows...] } }
 let recordingCount = 0;
@@ -19,12 +21,13 @@ const FIELD_GROUPS = [
   ['kf_velocity', '滤波速度'], ['displacement', '位移'],
   ['raw_temp', '温度'], ['stationary', '静止状态'],
   ['magnetic_field', '磁场'], ['baro', '气压温度'], ['ready', '外设就绪状态'],
-  ['estimated_floor', '楼层估计'],
+  ['estimated_floor', '楼层估计'], ['anchor','磁锚与地磁偏角'],
 ];
 const FIELD_PREFIX = {
   raw_temp: ['raw_temp'], stationary: ['stationary'], baro: ['baro_'],
   eular: ['roll', 'pitch', 'yaw'],
   ready: ['lis2mdl_ready', 'bmp390l_ready', 'bmp580_ready'],
+  anchor: ["anchor_locked","delta_anchor_deg","mag_declination_deg","mag_north_align_deg"],
   estimated_floor: ['estimated_floor'],
 };
 function groupForField(field) {
@@ -55,31 +58,44 @@ function startRecording({ ips, groups, folder, names }) {
   recordedNames = { ...names };
   recordingData = {};
   recordingCount = 0;
-  recordingStartTime = new Date();
+  recordingStartTime = new Date();timing.clear();
   
   const btn = document.getElementById('btn-record');
   const dot = btn?.querySelector('.record-dot');
   const textEl = btn?.querySelector('.record-text');
   btn?.classList.add('recording');
   if (dot) dot.hidden = false;
-  if (textEl) textEl.textContent = '0 条';
+  if (textEl) textEl.textContent = '停止录制 00:00';
+  clearInterval(recordingClock);
+  recordingClock=setInterval(updateRecordingCount,500);
+  recordingClock.unref?.();
   
   showNotification(`开始录制 ${selectedIps.size} 台设备`, 'success');
 }
 
 function showSetup(devices) {
-  const connections = devices.getConnections();
+  const connections=devices.getConnections().filter(c=>!c.state||c.state==='open');
+  const selected=new Set((devices.targets?.()??connections).map(c=>c.ip));
   if (!connections.length) { showNotification('请先连接设备', 'warning'); return; }
   let folder = localStorage.getItem(FOLDER_KEY) || '';
-  dialogs.show(`<div class="modal-heading"><h3>多设备录制设置</h3>${modalCloseButton('closeRecordSetup')}</div>
-    <p>选择本次录制的设备和数据类型；默认全选。每帧均附上位机接收时间戳。</p>
-    <strong>设备</strong><div id="recordDevices" style="max-height:130px;overflow:auto;margin:8px 0 14px">
-      ${connections.map(c => `<label style="display:block;margin:5px 0"><input type="checkbox" data-ip="${escapeHtml(c.ip)}" checked> ${escapeHtml(devices.getDeviceName(c.ip))} <small>(${escapeHtml(c.ip)})</small></label>`).join('')}
-    </div><strong>数据类型</strong><div id="recordGroups" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:190px;overflow:auto;margin:8px 0 14px">
-      ${FIELD_GROUPS.map(([key,label]) => `<label><input type="checkbox" data-group="${key}" checked> ${label}</label>`).join('')}
-    </div><strong>保存文件夹</strong><div style="display:flex;gap:8px;margin:8px 0 16px"><input id="recordFolder" readonly style="flex:1;min-width:0" placeholder="默认 dataLogger 文件夹"><button id="chooseRecordFolder" class="secondary">选择</button></div>
-    <div style="display:flex;gap:8px"><button id="startConfiguredRecord" class="primary" style="flex:1">开始录制</button><button id="cancelRecordSetup" class="secondary">取消</button></div>`);
+  dialogs.show(`<div class="wjDialog recDialog"><h2>开始录制 ${modalCloseButton('closeRecordSetup')}</h2>
+    <p>选择采集设备</p><div id="recordDevices">
+    ${connections.map(c=>`<label class="row"><span>${escapeHtml(devices.getDeviceName(c.ip))}${devices.getDeviceName(c.ip)===c.ip?'':'<small>'+escapeHtml(c.ip)+'</small>'}</span><input type="checkbox" data-ip="${escapeHtml(c.ip)}" ${selected.has(c.ip)?'checked':''}></label>`).join('')}
+    </div><label class="row">数据类型<select id="recordKind"><option value="full">全量数据</option><option value="nav">导航轨迹</option><option value="custom">自定义字段</option></select></label>
+    <div hidden id="recordGroups">${FIELD_GROUPS.map(([k,v])=>`<label><input type="checkbox" data-group="${k}" checked> ${v}</label>`).join('')}</div>
+    <details><summary>保存位置</summary><div class="f"><input id="recordFolder" readonly placeholder="默认 dataLogger 文件夹"><button class="outline" id="chooseRecordFolder">选择</button></div></details>
+    <div class="action f"><button id="cancelRecordSetup" class="outline">取消</button><button id="startConfiguredRecord" class="primary">开始录制</button></div></div>`);
   const root = dialogs.content;
+  const kind=root.querySelector('#recordKind');
+  kind.addEventListener('change',()=>{
+    root.querySelector('#recordGroups').hidden=kind.value!=='custom';
+    for(const box of root.querySelectorAll('#recordDevices input')){
+      const blocked=kind.value==='nav'&&!devices.settingsFor(box.dataset.ip)?.ins_enabled;
+      if(blocked&&!box.disabled){box.dataset.restore=String(box.checked);box.checked=false}
+      if(!blocked&&box.disabled)box.checked=box.dataset.restore==='true';
+      box.disabled=blocked;box.parentElement.classList.toggle('noIns',blocked)
+    }
+  });
   const folderInput = root.querySelector('#recordFolder');
   folderInput.value = folder;
   root.querySelector('#chooseRecordFolder').addEventListener('click', async () => {
@@ -88,7 +104,12 @@ function showSetup(devices) {
   });
   root.querySelector('#startConfiguredRecord').addEventListener('click', () => {
     const ips = [...root.querySelectorAll('#recordDevices input:checked')].map(el => el.dataset.ip);
-    const groups = [...root.querySelectorAll('#recordGroups input:checked')].map(el => el.dataset.group);
+    if(ips.some(ip=>devices.writing?.has(ip)))return showNotification('请等待配置回读完成','warning');
+    if(ips.some(ip=>!devices.getConnections().some(c=>c.ip===ip&&(!c.state||c.state==='open'))))return showNotification('录制目标已离线','warning');
+    if(kind.value==='nav'&&ips.some(ip=>!devices.settingsFor?.(ip)?.ins_enabled)){
+      showNotification('导航录制需要所有选中设备开启 INS','warning');return
+    }
+    const groups = kind.value==='nav'?['displacement','kf_velocity','eular','stationary','anchor']:kind.value==='full'?FIELD_GROUPS.map(([k])=>k):[...root.querySelectorAll('#recordGroups input:checked')].map(el => el.dataset.group);
     if (!ips.length || !groups.length) { showNotification('至少选择一台设备和一种数据类型', 'warning'); return; }
     const names = Object.fromEntries(ips.map(ip => [ip, devices.getDeviceName(ip)]));
     localStorage.setItem(FOLDER_KEY, folder);
@@ -104,13 +125,21 @@ function updateRecordingCount() {
   const btn = document.getElementById('btn-record');
   const textEl = btn?.querySelector('.record-text');
   if (textEl) {
-    textEl.textContent = `${recordingCount} 条`;
+    const elapsed=Math.floor((Date.now()-recordingStartTime)/1000);
+    const label='停止录制 '+[Math.floor(elapsed/60),elapsed%60].map(n=>String(n).padStart(2,'0')).join(':');
+    if(textEl.textContent!==label)textEl.textContent=label;
   }
 }
 
 function recordIMUData(ip, data, hostReceivedAtMs) {
   if (!recording || !data || !selectedIps.has(ip)) return;
   const slots = sensorSlotsFor(data);
+  const hz=Number(data.deviceHz);
+  if(Number.isFinite(data.timestamp)&&hz>0){
+    const stat=timing.get(ip)||{lost:0,frames:0};
+    if(stat.last<data.timestamp&&hz===stat.hz)stat.lost+=Math.max(0,Math.round((data.timestamp-stat.last)*hz/1e6)-1);
+    stat.frames++;stat.hz=hz;stat.last=data.timestamp;timing.set(ip,stat);
+  }
   const receivedMs = Number.isFinite(hostReceivedAtMs) ? hostReceivedAtMs : Date.now();
   const receivedIso = new Date(receivedMs).toISOString();
 
@@ -190,6 +219,10 @@ function recordIMUData(ip, data, hostReceivedAtMs) {
       lis2mdl_ready: data.lis2mdl_ready?.[0] ?? '',
       bmp390l_ready: data.bmp390l_ready?.[0] ?? '',
       bmp580_ready: data.bmp580_ready?.[0] ?? '',
+      anchor_locked: data.anchor_locked ?? '',
+      delta_anchor_deg: data.delta_anchor_deg ?? '',
+      mag_declination_deg: data.mag_declination_deg ?? '',
+      mag_north_align_deg: data.mag_north_align_deg ?? '',
       estimated_floor: data.estimated_floor?.[0] ?? ''
     };
     recordingData[ip][s].push(Object.fromEntries(Object.entries(row).filter(([field]) => {
@@ -234,10 +267,14 @@ function formatTimeForFilename(date) {
 }
 
 async function stopRecording() {
-  recording = false;
+  recording = false;clearInterval(recordingClock);
   const completedData = recordingData;
   const completedCount = recordingCount;
   const completedStartTime = recordingStartTime;
+  const seconds=Math.floor((Date.now()-completedStartTime)/1000);
+  const duration=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+  const stats=[...timing.values()],missing=stats.reduce((n,s)=>n+s.lost,0),total=stats.reduce((n,s)=>n+s.frames,missing);
+  const loss=stats.length===Object.keys(completedData).length&&total?(100*missing/total).toFixed(3)+'%':'—';
   const completedNames = recordedNames;
   const completedFolder = recordingFolder;
   recordingData = {};
@@ -248,7 +285,7 @@ async function stopRecording() {
   const textEl = btn?.querySelector('.record-text');
   btn?.classList.remove('recording');
   if (dot) dot.hidden = true;
-  if (textEl) textEl.textContent = '录制';
+  if (textEl) textEl.textContent = '开始录制';
   
   // Prepare files
   const files = [];
@@ -274,23 +311,25 @@ async function stopRecording() {
     return;
   }
   
-  // Save files
-  try {
-    const result = await electronAPI.saveRecordingFiles({ files, folder: completedFolder });
-    
-    if (result.success) {
-      showRecordingSavedModal(result.files, completedCount);
-    } else {
-      showNotification('保存失败: ' + result.error, 'error');
+  // 保存失败时保留本轮序列化结果，允许改选文件夹重试。
+  async function save(folder){
+    try{
+      const result=await electronAPI.saveRecordingFiles({files,folder});
+      if(!result.success)throw Error(result.error||'请检查磁盘空间和目录权限');
+      showRecordingSavedModal(result.files,completedCount,duration,loss,Object.keys(completedData).length)
+    }catch(e){
+      dialogs.show(`<div class="wjDialog"><h2>录制保存失败</h2><p>${escapeHtml(e.message)}</p><p>关闭后会丢弃本轮未保存的数据。</p><div class="action f"><button id="skipSave" class="outline">关闭</button><button id="retrySave" class="primary">更换目录重试</button></div></div>`);
+      dialogs.content.querySelector('#skipSave').onclick=dialogs.hide;
+      dialogs.content.querySelector('#retrySave').onclick=async()=>{
+        const path=await electronAPI.selectRecordingFolder();
+        if(path){dialogs.hide();await save(path)}
+      }
     }
-  } catch (e) {
-    console.error('Save recording error:', e);
-    showNotification('保存失败', 'error');
   }
-  
+  await save(completedFolder);
 }
 
-function showRecordingSavedModal(savedFiles, completedCount) {
+function showRecordingSavedModal(savedFiles, completedCount,duration,loss,count) {
   const fileListHtml = savedFiles.map(f => `
     <div class="saved-file-item">
     <div class="saved-file-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</div>
@@ -312,26 +351,10 @@ function showRecordingSavedModal(savedFiles, completedCount) {
     </div>
   `).join('');
   
-  const html = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-      <h3 style="margin:0">录制完成</h3>
-      ${modalCloseButton('closeRecordingModal')}
-    </div>
-    <div class="recording-stats" style="margin-bottom:16px;padding:12px;background:var(--primary-soft);border-radius:8px">
-      <div style="display:flex;gap:20px">
-        <div><strong>录制条数：</strong>${completedCount} 条</div>
-        <div><strong>文件数量：</strong>${savedFiles.length} 个</div>
-      </div>
-    </div>
-    <div class="saved-files-list" style="max-height:300px;overflow-y:auto">
-      ${fileListHtml}
-    </div>
-    <div style="display:flex;gap:8px;margin-top:16px">
-      <button id="openAllFolderBtn" class="primary" style="flex:1">打开文件夹</button>
-      ${modalCloseButton('closeRecordingBtn')}
-    </div>
-  `;
-  
+  const html=`<div class="wjDialog recDialog"><h2>录制完成 ${modalCloseButton('closeRecordingModal')}</h2>
+  ${[['录制时长',duration],['设备数量',count],['估计缺帧率',loss],['有效数据量',completedCount+' 条']].map(([k,v])=>`<div class="row">${k}<b>${v}</b></div>`).join('')}
+  <details><summary>已保存 ${savedFiles.length} 个文件</summary><div class="saved-files-list">${fileListHtml}</div></details>
+  <div class="action f"><button class="outline" id="closeRecordingBtn">关闭</button><button class="primary" id="openAllFolderBtn">打开文件夹</button></div></div>`;
   dialogs.show(html);
   
   // Event listeners
@@ -357,5 +380,5 @@ function showRecordingSavedModal(savedFiles, completedCount) {
   });
 }
 
-return { showSetup, stopRecording, recordIMUData, isRecording: () => recording, getCacheData: () => ({ recordingData }) };
+return { showSetup, stopRecording, recordIMUData, isRecording: ip => recording && (!ip || selectedIps.has(ip)), getCacheData: () => ({ recordingData }) };
 }

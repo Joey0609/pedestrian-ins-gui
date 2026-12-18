@@ -1,0 +1,145 @@
+.scanner{display:grid;grid-template-columns:1fr 268px;gap:26px}.scanSide{border-left:1px solid var(--line);padding-left:22px;display:flex;flex-direction:column}.scanSide h3{margin-bottom:10px}.scanSide .action{margin-top:16px}.scanSide .action button{flex:1}.scanSide .row{animation:arrive .35s ease-out}.scanSide .row b{display:block;overflow-wrap:anywhere;max-width:150px}.scanSide .row small{font-family:Consolas,monospace}.scanSide .row button{padding:6px 10px}#foundCount{font-size:14px;color:var(--blue)}#scanCount{font-weight:600;font-size:17px;color:var(--blue)}#scanInfo{font-size:12px;color:var(--sub);margin:auto 0 0}#scanState{gap:7px}#scanState svg{color:var(--blue)}.field{position:relative;border:1px solid var(--line);background:var(--up);border-radius:11px;overflow:hidden;margin:14px 0}.meter{height:3px;background:var(--line);margin-top:11px;border-radius:2px;overflow:hidden}.meter div{height:100%;background:var(--blue)}#ipGrid{display:grid;grid-template-columns:repeat(16,1fr);gap:clamp(5px,1vh,10px);position:relative;z-index:1;padding:19px;justify-items:center;align-items:center}#ipGrid i{display:block;width:clamp(9px,1.48vh,14px);aspect-ratio:1;border-radius:32%;background:var(--line);position:relative;transition:background .21s,transform .21s,opacity .2s}#ipGrid .busy{background:#4893ff;box-shadow:0 0 9px #3478f64a;transform:scale(1.1)}#ipGrid .done{background:var(--sub);opacity:.44;transform:scale(.77)}#ipGrid .hit{background:#09ac84}#ipGrid .hit:after{content:"";position:absolute;inset:-3px;border-radius:40%;border:1.5px solid #12b990;animation:ripple .95s ease-out 2 forwards}#ipGrid .ping{background:#e5a342}#ipGrid .hit,#ipGrid .ping{animation:pop .46s ease-out}#beam{position:absolute;top:0;height:100%;width:24%;background:linear-gradient(90deg,transparent,#3a93f61c 68%,#3a93f632 80%,transparent);will-change:transform;pointer-events:none}#beam:after{content:"";position:absolute;left:80%;top:0;height:100%;width:2px;background:linear-gradient(transparent,#418ffac0 25%,#418ffac0 75%,transparent)}.key{justify-content:space-between;gap:4px}.key span{display:flex;align-items:center;gap:6px}.key .dot{border-radius:2px;width:9px;height:9px}
+@keyframes arrive{from{opacity:0;transform:translateY(6px)}}@keyframes pop{40%{transform:scale(1.42)}}@keyframes ripple{to{transform:scale(2.25);opacity:0}}
+@media(prefers-reduced-motion:reduce){#beam{display:none}#ipGrid i,#ipGrid .hit:after,.scanSide .row{animation:none!important;transition:none!important}}
+@media(max-height:760px){#ipGrid{gap:6px}}
+
+body{--up:#f5f7fb;--sub:var(--muted);--panel:var(--paper);--txt:var(--ink)}
+:root[data-theme=dark] body{--up:#222e40}
+#modal:has(.wjDialog){background:#15243d55;backdrop-filter:blur(4px)}
+#modal .modalCard:has(.wjDialog){box-sizing:border-box;background:var(--paper);color:var(--ink);width:min(460px,94vw);max-width:none;border:0;padding:22px;border-radius:16px;max-height:92vh;overflow:auto}
+#modal .modalCard:has(.ipDialog){width:min(784px,96vw);padding:24px 26px}
+.wjDialog,.wjDialog *{box-sizing:border-box}
+.wjDialog{font:14px "Segoe UI","Microsoft YaHei",sans-serif}
+.wjDialog :is(h2,h3,.f,.row){display:flex;align-items:center;gap:9px}
+.wjDialog h2{font-size:20px;justify-content:space-between;margin:0 0 20px}
+.wjDialog h3{margin-top:0;font-size:15px}
+.wjDialog .push{margin-left:auto}
+.wjDialog :is(small,p,summary,.key){color:var(--muted);font-size:12px}
+.wjDialog .key{justify-content:space-between}
+.wjDialog .key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.wjDialog .row{justify-content:space-between;border-bottom:1px solid var(--line);padding:9px 0;min-height:46px}
+.wjDialog .action{justify-content:flex-end;margin-top:16px}
+.wjDialog svg{width:17px;height:17px}
+.wjDialog :is(button,select,input:not([type=checkbox])){background:var(--paper);color:var(--ink);padding:8px 11px;border-radius:7px;box-shadow:none;border:1px solid transparent;font:inherit;cursor:pointer}
+.wjDialog :is(.outline,select,input:not([type=checkbox])){border-color:var(--line)}
+.wjDialog button.primary{background:#2468e5;color:white}
+.wjDialog :is(button,summary):hover{filter:brightness(.94);color:var(--blue)}
+.wjDialog button.primary:hover{color:white}
+.wjDialog select{width:180px}
+.wjDialog summary{cursor:pointer;padding-block:9px}
+.wjDialog input[type=checkbox]{width:14px;height:14px;accent-color:#2468e5}
+#recordFolder{flex:1}
+#recordDevices,#recordGroups,.saved-files-list{overflow:auto;max-height:32vh}
+#recordGroups:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-block:12px}
+#found{flex:1;overflow:auto;max-height:345px}
+#found button{color:var(--blue);background:var(--soft)}
+#found small{display:block}
+#beam[hidden]{display:none}
+
+
+#page-device-track.mapPage,#page-navigation.mapPage{margin:0;padding:0;height:100%;width:100%;border:0;border-radius:0;background:transparent;flex-direction:column;box-sizing:border-box;box-shadow:none;isolation:auto}
+.mapPage *{box-sizing:border-box}
+.mapHeading,.mapTools,.mapFooter,.mapModes{display:flex;align-items:center;gap:10px;flex:none;color:var(--ink);font-size:14px}
+.mapHeading{height:66px}
+.mapHeading h2{font-size:20px;margin:0}
+.mapHeading small{color:var(--muted);font-size:12px}
+.mapPush{margin-left:auto}
+.mapShell{flex:1;min-height:0;border-radius:13px;overflow:hidden;background:var(--paper);border:1px solid var(--line);box-shadow:0 2px 5px #16274108;display:flex;flex-direction:column}
+.mapShell.expanded{position:absolute;inset:0;z-index:60}
+.mapTools{height:53px;padding:0 18px;border-bottom:1px solid var(--line);gap:6px}
+.mapTools svg,.mapHeading svg,.mapStack svg,.mapFooter svg{width:17px;height:17px;flex:none}
+.mapPage :is(.mapHeading,.mapTools,.mapStack) button,.mapPage #nav-target{display:inline-flex;align-items:center;justify-content:center;gap:7px;font:14px 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--ink);background:var(--paper);border:1px solid transparent;border-radius:7px;box-shadow:none;cursor:pointer;white-space:nowrap;padding:8px 11px;height:37px;width:auto}
+.mapPage .mapHeading>button,.mapPage #nav-target{border-color:var(--line)}
+.mapModes,.mapPage .track-seg{gap:0;padding:3px;background:var(--paper);border:1px solid var(--line);box-shadow:none;border-radius:9px}
+.mapPage :is(.track-seg,.mapModes) button{padding:5px 10px;height:30px;font-size:13px}
+.mapPage .track-seg{background:var(--up)}
+.mapPage :is(.mapHeading,.mapTools,.mapStack) button:is(:hover,.active){color:var(--blue);background:var(--soft)}
+.mapPage :is(.mapStack,.mapTools) button:has(svg:only-child){width:34px;height:34px;padding:0}
+.mapPage .mapBody{position:relative;flex:1;min-height:0;overflow:hidden}
+#track-canvas,#navigation-curve,.mapPage .navigation-map{position:absolute;inset:0;width:100%;height:100%;border:none;border-radius:0}
+.mapStack{position:absolute;z-index:6;top:50%;right:16px;transform:translateY(-50%);border:1px solid var(--line);border-radius:9px;background:var(--paper);box-shadow:0 2px 6px #142d4e16;display:flex;flex-direction:column;overflow:hidden}
+.mapPage .mapStack button{padding:0;width:36px;height:36px;border-radius:0;font-size:19px}
+.mapPage .mapStack button+button{border-top-color:var(--line)}
+.mapPage .track-compass,.mapPage .north{display:flex;flex-direction:column;align-items:center;position:absolute;top:12px;right:26px;z-index:5;width:16px;padding:0;gap:1px;background:none;color:var(--ink);font-size:12px;pointer-events:none;box-shadow:none;border:none}
+.mapPage .track-scale,#map-scale{display:flex;position:absolute;right:22px;bottom:27px;color:var(--ink);font-size:11px;z-index:5;flex-direction:column-reverse;text-align:center;pointer-events:none;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+#map-scale{border-bottom:2px solid currentColor}
+#track-chips{display:flex;flex-direction:row;gap:7px;overflow:auto;min-width:0;max-width:none;align-items:center;flex:0 1 auto}
+#track-chips .track-chip{gap:6px;padding:5px 7px;background:none;border:0;border-radius:6px;display:flex;flex:none;height:32px}
+#track-chips .track-chip.off{opacity:.4}
+#track-chips .track-chip-ip{font-size:13px;font-weight:400}
+#track-chips .track-chip-pos{display:none}
+#track-chips .track-chip-dot{height:7px;width:7px;border-radius:50%}
+.mapFooter{padding:0 18px;gap:14px;height:48px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.mapFooter>div{flex:1;text-align:center}
+.mapFooter>div+div{border-left:1px solid var(--line)}
+.mapFooter b{font-size:14px;color:var(--ink);margin-left:9px;font-weight:600}
+#track-seek{flex:1;accent-color:#3478f6;cursor:pointer}
+#track-zoom-label{min-width:42px;border-left:1px solid var(--line);padding-left:13px}
+#page-navigation .mapTools label{font-size:13px;cursor:pointer;padding:6px}
+#page-navigation .mapTools input{margin:0 6px 1px 0;appearance:none;width:7px;height:7px;border-radius:50%;background:#95a0ad}
+#show-ins-label input:checked{background:#3478f6}
+#show-fix-label input:checked{background:#12a786}
+#page-navigation:not(.using-gnss) #show-fix-label{display:none}
+#page-navigation:not(.using-gnss) #show-ins-label{display:flex;align-items:center}
+#page-navigation.using-gnss #nav-target{display:block}
+.mapPage .track-panel:not(.open){visibility:hidden}
+.mapPage #track-chips .track-chip-ip{max-width:175px;overflow:hidden;text-overflow:ellipsis}
+.mapPage .mapTools{min-height:0}
+.mapStack,.north,#map-scale{pointer-events:auto}
+#navigation-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#btn-record.recording .record-text{font-variant-numeric:tabular-nums}
+
+#navigation-status{background:var(--mint);color:var(--green);padding:4px 8px;border-radius:5px;font-size:12px}
+@media(max-height:785px){.mapHeading{height:54px}.mapTools{height:46px}}
+
+
+.cfgDiff{max-height:30vh;overflow:auto;margin:12px 0;font-size:13px}
+.cfgDiff>div{display:grid;grid-template-columns:1.2fr 1fr auto 1fr;gap:8px;padding:7px;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+@media(max-width:1320px){#bottombar .status-monitor{display:none}#bottombar .bottombar-info{white-space:nowrap;flex:none}}
+
+
+#recordDevices small{display:block;font-size:12px;opacity:.72}
+#recordDevices .noIns{opacity:.55}
+#recordDevices .noIns span:after{content:" · INS 未开启";font-size:12px}
+.wjDialog input[type=checkbox]{appearance:none;display:grid;place-items:center;width:17px;height:17px;border-radius:5px;border:1px solid #8292a788;padding:0}
+.wjDialog input[type=checkbox]:checked{background:#3478f6;border-color:#3478f6}
+.wjDialog input[type=checkbox]:checked:after{content:"";width:4px;height:8px;border:2px solid white;border-top:0;border-left:0;transform:translateY(-1px) rotate(45deg)}
+.ota-file h3,.ota-targets h3{display:flex;gap:8px;align-items:center}
+.ota-file svg,.ota-targets svg{width:18px;height:18px}
+
+
+.confirmation-dialog p{white-space:pre-line;max-height:50vh;overflow:auto}
+
+
+#modal .modalCard:has(.relayDialog){width:min(850px,95vw);padding:23px 26px}
+.relayDialog .portCard{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.relayDialog .portLine,.relayDialog .portOpts,.relayDialog .relayOps,.relayDialog .relaySource{display:flex;align-items:center;gap:10px}
+.relayDialog .portLine,.relayDialog .relayOps{flex-wrap:wrap}
+.relayDialog .portLine>svg{width:22px;height:22px;color:var(--blue)}
+.relayDialog small{font-size:12px;color:var(--sub);font-weight:400}
+.relayDialog .portInfo{display:block;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.relayDialog .portStatus{margin-left:auto;font-size:13px;color:var(--sub);max-width:275px;overflow-wrap:anywhere}
+.relayDialog .portOpts select{min-width:80px;width:auto;font-size:13px}
+.relayDialog [hidden]{display:none!important}
+.relayDialog .relayOps{padding-top:10px}
+.relayDialog .relayOps small,#scanCount{margin-right:auto}
+.relayDialog .racBlock{background:var(--up);border-radius:9px;padding:13px;margin-top:10px;font-variant-numeric:tabular-nums}
+.relayDialog .racBlock .f{margin-bottom:8px;gap:20px}
+.relayDialog .relaySource{font-size:13px;padding:6px 0;color:var(--sub)}
+.relayDialog .relaySource b{width:56px}
+.relayDialog .relaySource small{margin-left:auto}
+.relayDialog .relaySource.valid{color:var(--ink)}
+.relayDialog .valid b,.relayDialog .liveTag{color:var(--green)}
+.relayDialog .portCard.probing svg{animation:portPulse .95s ease-in-out infinite alternate}
+.relayDialog .running,#btn-scan-serial.relayRecording .btn-text{color:#e34d59}
+@keyframes portPulse{to{opacity:.25}}
+
+
+#modal .modalCard:has(.relayDialog){overflow:hidden;display:flex;flex-direction:column}
+.relayDialog{display:flex;flex-direction:column;min-height:0}
+.relayDialog .portList{overflow:auto;min-height:0;scrollbar-gutter:stable;padding-right:6px}
+.relayDialog .portCard:first-child{margin-top:2px}
+.relayDialog .portCard:last-child{margin-bottom:1px}
+.relayDialog .portLine:has(+ .portControls:not([hidden])) .portStatus{color:var(--green)}
+#modal .relayDialog .recRaw.running{color:#db394e;border-color:#db394e55;background:#db394e09}
+

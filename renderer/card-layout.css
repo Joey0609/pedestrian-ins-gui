@@ -1,0 +1,38 @@
+.model .pcb-led{
+ position:absolute;z-index:3;pointer-events:none;transform:translate(-50%,-50%);
+ width:19px;height:19px;border-radius:50%;opacity:0;
+ background:radial-gradient(circle,#e6fcff 0 8%,#68dbff 12%,#117aff 21%,#006aff85 31%,#006aff30 50%,transparent 72%);
+}
+.pcb-led[data-phase="online"]{opacity:1}
+.pcb-led[data-phase="waiting"]{animation:pcb-link .34s ease-in-out infinite}
+@keyframes pcb-link{0%,35%,100%{opacity:1}50%,85%{opacity:.03}}
+.grid.deviceGrid{grid-template-columns:repeat(calc(2 * var(--columns,2)),minmax(0,1fr));grid-template-rows:repeat(var(--rows,2),minmax(245px,1fr))}
+.deviceGrid .unit{min-width:0;container-type:size}
+.deviceGrid .unit .model{width:100%;align-self:center;max-height:min(100cqw,calc(100cqh - 48px));margin-block:auto}
+.deviceGrid .unit .upper small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.deviceGrid .unit .readout{flex-shrink:0}
+.deviceChoice{cursor:pointer;gap:10px}
+.deviceChoice span{flex:1}
+.deviceChoice input.cardChoice{width:17px;height:17px;accent-color:var(--blue)}
+@container(max-aspect-ratio: 1/1){
+ .deviceGrid .unit .corner{bottom:6px;right:12px}
+}
+@container(max-width:380px){
+ .grid.deviceGrid .unit .readout .f{flex-direction:column;align-items:center;gap:0}
+ .grid.deviceGrid .unit .readout{min-height:49px}
+ .deviceGrid .unit .corner{bottom:1px;right:8px;gap:4px}
+ .deviceGrid .unit .upper{left:10px;right:10px;gap:5px}
+ .deviceGrid .unit .upper small{max-width:110px}
+}
+
+.deviceGrid .unit .rates{font-variant-numeric:tabular-nums;gap:9px}
+.deviceGrid .unit .rates b{display:inline-block;text-align:right;font-weight:500}
+.deviceGrid .unit .rates span+span b{min-width:63px}
+.deviceGrid .unit .nameBtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container(max-width:420px){
+ .deviceGrid .unit .battery,.deviceGrid .unit .rates{gap:4px}
+ .deviceGrid .unit .rates,.deviceGrid .unit .rates span:first-child{padding-right:4px}
+ .deviceGrid .unit .rates span+span{padding-left:5px}
+ .deviceGrid .unit .rates span+span b{min-width:58px}
+}
+

@@ -1,0 +1,63 @@
+:root{--bg:#f0f3f8;--text:#172337;--muted:#61738f;--border:#dfe5ee;--accent:#2468e5;--soft:#eaf2ff}
+:root[data-theme=dark]{--bg:#111722;--text:#e6edf7;--muted:#a2b3ca;--border:#313e50;--accent:#77adff;--card:#1b2432;--soft:#223b5b}
+body{background:var(--bg);color:var(--text);font:14px 'Segoe UI','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums;margin:0}
+body .wrap{box-sizing:border-box;max-width:none;display:grid;grid-template-columns:184px minmax(0,1fr);padding:16px 0 0;gap:15px;height:100vh;margin:0}
+body main,body aside.panel{height:auto;min-height:0;overflow:auto;padding:0;background:none;box-shadow:none}
+body .card,body aside.panel{background:var(--card);box-shadow:none;border-radius:13px;border:1px solid var(--border);padding:16px}
+body aside.panel{width:auto;padding:10px}
+.deviceID{padding:11px 8px 17px;border-bottom:1px solid var(--border);margin-bottom:10px}
+.deviceID button{padding:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;color:var(--text);border:0;background:none;cursor:pointer}
+.deviceID small{display:block;color:var(--muted);margin-top:6px}
+body aside .nav button{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--text);padding:11px 12px;background:none;border:0;border-radius:8px;cursor:pointer}
+body aside .nav button:is(.active,:hover){background:var(--soft);color:var(--accent)}
+.nav svg{width:17px;height:17px}
+body h4{font-size:16px;margin:0 0 16px}
+body .btn{border-radius:7px;font-size:13px;cursor:pointer}
+body section.card:is(#overview,#settingsView,#connectionView){background:none;border:0;padding:0}
+main section.hidden{display:none!important}
+#overview{height:100%;display:flex;flex-direction:column;gap:14px;box-sizing:border-box}
+.overviewPanels{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;flex:1;min-height:300px}
+.overviewPanels .card{min-width:0;display:flex;flex-direction:column}
+.overviewPanels .model,#overviewTrack{flex:1;min-height:0;position:relative;width:100%}
+#overviewTrack{height:0}
+#detailModel{width:100%;height:100%;max-height:90cqw;cursor:grab;position:absolute;top:50%;transform:translateY(-50%)}
+.overviewPanels .model{container-type:size}
+#angles{font-size:12px;text-align:center;color:var(--muted)}
+#homeView{float:right}
+.infoList{background:var(--card);border-radius:12px;padding:2px 14px}
+.infoList>div{display:flex;justify-content:space-between;padding:12px 4px;color:var(--muted)}
+.infoList b{font-weight:500;color:var(--text)}
+.infoList>div+div{border-top:1px solid var(--border)}
+#overview .infoList{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--border)}
+#overview .infoList>div{flex-direction:column;text-align:center;border:0;gap:6px}
+#overview .infoList b{font-size:18px}
+#connectionView>.card{min-width:0!important;margin-bottom:12px}
+.linkFields,.coordinates{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.decl{border-top:1px solid var(--border);padding:14px 0}
+.decl label{display:flex;align-items:center;justify-content:space-between;color:var(--muted)}
+.decl input{width:150px;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px}
+.decl summary{cursor:pointer;color:var(--accent);margin-block:10px}
+#management .card{line-height:1.8}
+#packetView>.card{padding:0;border:none}
+#dataView table{font-variant-numeric:tabular-nums}
+@media(max-width:1120px){body .wrap{grid-template-columns:152px minmax(0,1fr)}body aside .nav button{padding:10px 7px}}
+
+body .wrap{height:100vh;max-height:none;padding:16px 20px;overflow:hidden;grid-template-rows:minmax(0,1fr)}
+.wrap>main,.wrap>aside.panel{height:100%;max-height:none;box-sizing:border-box}
+#overview .overviewPanels{min-height:240px}
+#overview .scopePlot{height:29vh;min-height:150px;display:flex;flex-direction:column}
+.scopePlot canvas{height:0;flex:1;width:100%;min-height:0}
+.scopePlot h4{margin-bottom:4px}
+.scopePlot select{color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px}
+.scopePlot .legend{float:right;display:flex;gap:14px;font-size:13px;align-items:center}
+#dataView>div:has(table){display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px}
+#dataView table{width:100%}
+#dataView th,#dataView td{text-align:left}
+#management .card>div{gap:12px!important}
+#management .card>div>span{text-align:right;color:var(--muted)}
+#settingsView .custom-select,#connectionView .custom-select{justify-content:space-between;gap:10px;padding:9px 10px}
+#settingsView .select-trigger,#connectionView .select-trigger{box-shadow:none;border:1px solid var(--border);background:var(--bg);min-width:120px}
+#connectionView .card,#settingsView .card{padding:20px}
+#connectionView .btn,#settingsView .btn{padding:9px 15px}
+#sendLinks,#sendModeBtn,#sendConnectionSettingBtn,#sendPacketsBtn{background:#2468e5;color:white}
+

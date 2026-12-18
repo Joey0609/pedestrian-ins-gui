@@ -2,6 +2,8 @@
 
 // WSManager is injected: registrations never create connections on their own.
 function forwardDeviceEvents({ wsMgr, safeSendToRenderer }) {
+  wsMgr.on('relay-notice', data=>safeSendToRenderer('relay-notice',data));
+  wsMgr.on('relay-frame', data=>safeSendToRenderer('relay-frame',data));
   wsMgr.on('scan-progress', (data) => {
     safeSendToRenderer('ws-scan-progress', data);
   });
@@ -16,7 +18,26 @@ function forwardDeviceEvents({ wsMgr, safeSendToRenderer }) {
   });
 }
 
-function registerDeviceIpc({ ipcMain, wsMgr }) {
+function registerDeviceIpc({ ipcMain, wsMgr, dialog, getWindow }) {
+  require('./relay-session').register({ipcMain,wsMgr,dialog,getWindow});
+  ipcMain.handle('relay-state',()=>wsMgr.router.snapshot());
+  ipcMain.handle('relay-control',async (_event,{path,action})=>{
+    try{
+      const router=wsMgr.router,r=router.receivers.get(path);
+      if(!r)return {error:'LoRa 接收机已断开'};
+      if(router.navigation.running&&router.navigation.ports.has(r)&&action!=='stop')return {error:'请先在导航地图停止录制'};
+      if(action==='release')await router.release(path);
+      else if(action==='record'){
+        const result=await dialog.showOpenDialog(getWindow(),{title:'选择 LoRa 原始录制目录',properties:['openDirectory','createDirectory']});
+        if(result.canceled||!result.filePaths.length)return {canceled:true};
+        if(router.receivers.get(path)!==r)throw Error('串口连接已变更');
+        return {file:await router.startRecording(path,result.filePaths[0])}
+      }else if(action==='stop')return await router.finishRecording(r);
+      else return {error:'未知操作'};
+      return {ok:true}
+    }catch(e){return {error:e.message}}
+  });
+
   ipcMain.handle('getSubnets', async () => {
     return wsMgr.getLocalSubnets();
   });
@@ -26,7 +47,8 @@ function registerDeviceIpc({ ipcMain, wsMgr }) {
   });
 
   ipcMain.handle('probe-serial-port', async (event, args) => {
-    return await wsMgr.probeSerialPort(args || {});
+    const mode=args?.mode??'auto';
+    return await wsMgr.probeSerialPort({...args,mode});
   });
 
   ipcMain.handle('scan-ips', async (event, args) => {

@@ -1,3 +1,4 @@
+const { SerialRouter } = require('./serial-router');
 // wsManager.js
 const WebSocket = require('ws');
 const os = require('os');
@@ -170,6 +171,7 @@ class WSManager extends EventEmitter {
     super();
     this.conns = {};
     this.serialConns = {};
+    this.router = new SerialRouter(this,SerialPort,decodeUsbJsonlLine);
     this._cancelScan = false;
     this._serialHeartbeatTimer = setInterval(() => {
       this._sendSerialHeartbeats();
@@ -412,201 +414,25 @@ class WSManager extends EventEmitter {
     return list;
   }
 
-  async _probeSerialAtBaud({ path, baudRate, timeoutMs, keepOpen }) {
-    return new Promise((resolve) => {
-      let port;
-      try {
-        port = new SerialPort({
-          path,
-          baudRate,
-          autoOpen: false,
-        });
-      } catch (e) {
-        resolve({
-          ok: false,
-          status: 'open-failed',
-          type: 'serial',
-          path,
-          baudRate,
-          error: e && e.message ? e.message : String(e),
-        });
-        return;
-      }
-
-      let settled = false;
-      let scanBuffer = '';
-      let gotAnyMessage = false;
-      let foundDeviceInfo = null;
-      let protocolReady = false;
-
-      const cleanup = () => {
-        try { port.removeAllListeners('data'); } catch (e) {}
-        try { port.removeAllListeners('error'); } catch (e) {}
-      };
-
-      const finalize = async (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        cleanup();
-
-        if (result.ok && keepOpen) {
-          const connEntry = {
-            type: 'serial',
-            path,
-            baudRate,
-            port,
-            state: 'open',
-            rawBuffer: '',
-            usbProtocolReady: protocolReady,
-            lastMsg: foundDeviceInfo,
-            deviceInfo: foundDeviceInfo,
-          };
-          this.serialConns[path] = connEntry;
-          port.on('data', (chunk) => this._handleSerialChunk(path, chunk));
-          port.on('close', () => {
-            if (this.serialConns[path]) {
-              this.serialConns[path].state = 'closed';
-              delete this.serialConns[path];
-            }
-            console.log('[SERIAL CLOSED]', path);
-            try { if (this._perf && this._perf.counters[`serial:${path}`]) this._perf.counters[`serial:${path}`].closed = true; } catch (e) {}
-          });
-          port.on('error', (e) => {
-            if (this.serialConns[path]) {
-              this.serialConns[path].lastError = e && e.message ? e.message : String(e);
-            }
-          });
-
-          // 串口连上后立即发送一次心跳，避免等待首个周期
-          this._sendSerialHeartbeat(path, port);
-
-          if (foundDeviceInfo) {
-            this.emit('ws-message', { ip: path, msg: foundDeviceInfo, source: 'serial' });
-          }
-          resolve(result);
-          return;
-        }
-
-        if (port.isOpen) {
-          port.close(() => resolve(result));
-          return;
-        }
-        resolve(result);
-      };
-
-      const onProbeData = (chunk) => {
-        const s = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-        const lines = (scanBuffer + s).split('\n');
-        scanBuffer = lines.pop() || '';
-        if (scanBuffer.length > 65536) scanBuffer = '';
-        for (const line of lines) {
-          const decoded = decodeUsbJsonlLine(line.trim());
-          if (!decoded) continue;
-          gotAnyMessage = true;
-          if (decoded.ready) protocolReady = true;
-          if (this._isValidDeviceInfo(decoded.message)) {
-            const msg = decoded.message;
-            foundDeviceInfo = {
-              ts: msg.ts,
-              deviceid: msg.deviceid,
-              ip_addr: msg.ip_addr,
-              wifi_mac: msg.wifi_mac,
-            };
-          }
-          if (protocolReady && foundDeviceInfo) {
-            finalize({ ok: true, status: 'connected', type: 'serial', path, baudRate, deviceInfo: foundDeviceInfo });
-            return;
-          }
-        }
-      };
-
-      const onProbeError = (err) => {
-        finalize({
-          ok: false,
-          status: 'open-failed',
-          type: 'serial',
-          path,
-          baudRate,
-          error: err && err.message ? err.message : String(err),
-        });
-      };
-
-      port.on('data', onProbeData);
-      port.on('error', onProbeError);
-
-      const timer = setTimeout(() => {
-        if (foundDeviceInfo) return;
-        finalize({
-          ok: false,
-          status: gotAnyMessage ? 'non-esp' : 'non-esp',
-          type: 'serial',
-          path,
-          baudRate,
-          error: gotAnyMessage ? 'invalid-device-info' : 'timeout',
-        });
-      }, timeoutMs);
-
-      port.open((openErr) => {
-        if (openErr) {
-          onProbeError(openErr);
-          return;
-        }
-        this._sendSerialHeartbeat(path, port);
-        const writeOk = this._writeSerialCommand(port, { cmd: 'getDeviceInfos' });
-        if (!writeOk) {
-          finalize({
-            ok: false,
-            status: 'open-failed',
-            type: 'serial',
-            path,
-            baudRate,
-            error: 'write-failed',
-          });
-        }
-      });
+  _adoptEsp(path,baudRate,port,info) {
+    const entry={type:'serial',path,baudRate,port,state:'open',rawBuffer:'',
+      usbProtocolReady:true,lastMsg:info,deviceInfo:info};
+    this.serialConns[path]=entry;
+    port.on('data',chunk=>{
+      if(this.serialConns[path]===entry)this._handleSerialChunk(path,chunk);
     });
+    port.on('close',()=>{
+      if(this.serialConns[path]!==entry)return;
+      delete this.serialConns[path];
+      const counter=this._perf?.counters?.['serial:'+path];
+      if(counter)counter.closed=true;
+    });
+    port.on('error',e=>{entry.lastError=e.message});
+    this.emit('ws-message',{ip:path,msg:info,source:'serial'});
   }
 
-  async probeSerialPort(opts = {}) {
-    const path = opts.path;
-    const keepOpen = opts.keepOpen !== false;
-    const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 1200;
-
-    if (!SerialPort) {
-      return { ok: false, status: 'unsupported', type: 'serial', path, error: 'serialport-not-installed' };
-    }
-    if (!path) {
-      return { ok: false, status: 'invalid', type: 'serial', path: '', error: 'missing-path' };
-    }
-
-    const existing = this.serialConns[path];
-    if (existing && existing.port && existing.port.isOpen) {
-      this._sendSerialHeartbeat(path, existing.port);
-      return {
-        ok: true,
-        status: 'connected',
-        type: 'serial',
-        path,
-        baudRate: existing.baudRate,
-        deviceInfo: existing.deviceInfo || null,
-        reused: true,
-      };
-    }
-
-    const baudRates = Array.isArray(opts.baudRates) && opts.baudRates.length > 0
-      ? opts.baudRates
-      : [921600, 460800, 230400, 115200];
-
-    let lastResult = null;
-    for (const baudRate of baudRates) {
-      const result = await this._probeSerialAtBaud({ path, baudRate, timeoutMs, keepOpen });
-      lastResult = result;
-      if (result.ok) return result;
-      if (result.status === 'open-failed' || result.status === 'unsupported') return result;
-    }
-
-    return lastResult || { ok: false, status: 'non-esp', type: 'serial', path, error: 'probe-failed' };
+  probeSerialPort(opts) {
+    return this.router.probe(opts);
   }
 
   getLocalSubnets() {

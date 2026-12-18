@@ -1,4 +1,4 @@
-export function bindToolbar({ electronAPI, devices, recording, ota, dialogs, showNotification }) {
+export function bindToolbar({ reset, electronAPI, devices, recording, ota, dialogs, showNotification }) {
 document.getElementById('btn-ota').addEventListener('click', async () => {
   ota.show();
 });
@@ -16,6 +16,7 @@ document.getElementById('btn-disconnect').addEventListener('click', async () => 
 document.getElementById('btn-record').addEventListener('click', () => {
   if (!recording.isRecording()) {
     // Start recording
+    if(ota.busy())return showNotification('请等待固件升级完成','warning');
     recording.showSetup(devices);
   } else {
     // Stop recording and save
@@ -23,21 +24,6 @@ document.getElementById('btn-record').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btn-zero').addEventListener('click', () => {
-  electronAPI.broadcastCmd({ cmd: 'setZero' });
-  showNotification('Send Zero Heading to All', 'success');
-});
-document.getElementById('btn-inertial').addEventListener('click', () => {
-  const btn = document.getElementById('btn-inertial');
-  electronAPI.broadcastCmd({ cmd: 'insZero' });
-  showNotification('Send Inertial Reset to All', 'success');
-});
-document.getElementById('btn-shutdown').addEventListener('click', () => {
-  dialogs.showConfirmation('设备关机', '确定要关闭所有设备吗？', '关机', (confirmed) => {
-    if (!confirmed) return;
-    electronAPI.broadcastCmd({ cmd: 'shutdown' });
-    showNotification('已发送关机指令', 'success');
-  });
-});
-
+document.getElementById('btn-zero').onclick=()=>reset.request(false);
+document.getElementById('btn-inertial').onclick=()=>reset.request(true);
 }

@@ -20,6 +20,15 @@ app.whenReady().then(() => {
   // Match electron-builder's appId so Windows groups the branded app correctly.
   if (process.platform === 'win32') app.setAppUserModelId('com.walkingjourney.app');
   const wsMgr = new WSManager();
+  let draining=false;
+  app.on('before-quit',event=>{
+    const {router}=wsMgr;
+    if(!router.navigation?.busy&&!router.flushing.size&&![...router.receivers.values()].some(r=>r.capture))return;
+    event.preventDefault();
+    if(draining)return;
+    draining=true;
+    router.flush().finally(()=>{draining=false;app.quit()});
+  });
   const updates = createUpdateService({ app, autoUpdater, safeSendToRenderer });
   updates.setupApplicationUpdates();
   forwardDeviceEvents({ wsMgr, safeSendToRenderer });
@@ -27,21 +36,12 @@ app.whenReady().then(() => {
   const ota = createOtaService({ wsMgr, safeSendToRenderer });
   updates.registerIpc(ipcMain);
   registerCalibrationIpc({ ipcMain });
-  registerDeviceIpc({ ipcMain, wsMgr });
+  registerDeviceIpc({ ipcMain, wsMgr, dialog, getWindow });
   registerOtaIpc({ ipcMain, dialog, getWindow, ota });
   ipcMain.handle('get-runtime-stats', () => {
     return getRuntimeStats();
   });
   registerFileIpc({ ipcMain, shell, dialog, getWindow, rootDir });
-  ipcMain.handle('read-gnss-status', async (_event, host) => {
-    if (typeof host !== 'string' || !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) throw new Error('请输入 GNSS 设备 IPv4 地址');
-    const octets = host.split('.').map(Number);
-    if (octets.some(n => n > 255)) throw new Error('无效的设备地址');
-    const response = await fetch(`http://${host}/api/gnss`, { signal: AbortSignal.timeout(2500) });
-    if (!response.ok) throw new Error(`GNSS 状态请求失败：${response.status}`);
-    return response.json();
-  });
-
   // The renderer owns the theme preference; the main process mirrors it onto
   // native surfaces (title bar, native dialogs, window background).
   ipcMain.handle('set-theme-source', (_event, source) => {

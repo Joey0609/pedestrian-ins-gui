@@ -37,3 +37,19 @@ test('current single BMI088/BMP580 wire payload decodes all external fields', ()
   assert.deepEqual(value.bmp580_ready, [true]);
   assert.deepEqual(value.stationary, [true]);
 });
+
+for (const [type, length, angles] of [[1,200,184],[2,136,124],[3,128,112]]) {
+  test('S3 telemetry type '+type+' uses anchor extension rather than floor',()=>{
+    const b=Buffer.alloc(length);
+    b.writeBigUInt64LE(100000n);
+    b[angles-(type===1?1:2)]=1;
+    [34.25,-2.5,36.75].forEach((v,i)=>b.writeFloatLE(v,angles+4*i));
+    const v=decoder.decodeIMUData({type,protocol:'all_sensors',data:b.toString('base64')});
+    assert.equal(v.anchor_locked,true);
+    assert.equal(v.delta_anchor_deg,34.25);
+    assert.equal(v.mag_declination_deg,-2.5);
+    assert.equal(v.mag_north_align_deg,36.75);
+    assert.equal(v.estimated_floor,undefined);
+    assert.equal(v.timestamp,100000);
+  });
+}

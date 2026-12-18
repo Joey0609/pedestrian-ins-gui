@@ -1,0 +1,95 @@
+body .wrap{padding-top:18px;grid-template-columns:182px minmax(0,1fr);gap:16px}
+body .wrap>aside.panel{padding:12px 9px}
+.navGroup{display:block;color:var(--muted);margin:10px 11px 2px;font-size:12px}
+body aside .nav button{min-height:36px;padding:8px 11px}
+body aside .nav{gap:3px}
+.deviceID{margin:0;padding:8px 10px 14px}
+.cfg{--line:var(--border);--up:#f5f7fb;--blue:#2468e5;display:flex;flex-direction:column;height:100%;gap:14px;color:var(--text);font:14px "Segoe UI","Microsoft YaHei",sans-serif}
+:root[data-theme=dark] .cfg{--blue:#80afff;--up:#253144}
+.cfg,.cfg *{box-sizing:border-box}
+.cfg [hidden]{display:none!important}
+.cfg :is(header,footer,h3,.settingRow,.declRow,.geoFields,.packetTip,.packetRow,button){display:flex;align-items:center;gap:9px}
+.cfg header{height:33px;flex:none;margin:0;background:none;padding:0;box-shadow:none;border:none}
+.cfg h2{font-size:20px;margin:0}
+.cfg header :is(small,span),#anchorTag{background:var(--up);font-size:12px;color:var(--muted);padding:4px 8px;border-radius:6px}
+.cfg header span,#anchorTag{color:#008867;background:#e1f7ef;margin-left:auto}
+.configScroll{display:flex;flex-direction:column;flex:1;gap:12px;overflow:auto;min-height:0}
+.cfg .settingCols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cfg .networkCols{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cfg .sheet,.configActions{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px 18px;box-shadow:0 2px 5px #16274108}
+.cfg h3{font-size:15px;font-weight:600;min-height:34px;margin:0 0 3px;padding:0 0 10px;border-bottom:1px solid var(--line)}
+.cfg svg{width:17px;height:17px;flex:none}
+.cfg h3 svg{color:var(--blue)}
+.cfg .settingRow{min-height:55px;justify-content:space-between;color:var(--text);margin:0;border-bottom:1px solid var(--line)}
+.cfg .settingRow:last-child{border:0}
+.cfg :is(button,input,select){font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:var(--card);padding:8px 10px;height:37px;box-shadow:none;min-width:0}
+.cfg :is(input,select){width:180px;max-width:55%}
+.cfg :is(button,select){cursor:pointer}
+.cfg :disabled{opacity:.56;cursor:default}
+.cfg button:not(:disabled):hover{color:var(--blue);background:var(--soft)}
+.cfg .mainAction{background:#2468e5;color:white;border-color:#2468e5}
+.cfg .changed{border-color:var(--blue)}
+.cfg input[type=checkbox]{appearance:none;cursor:pointer;border-radius:30px;width:38px;height:22px;padding:3px;background:#91a2b7;border:none}
+.cfg input[type=checkbox]:before{display:block;content:'';width:16px;height:16px;border-radius:50%;background:white}
+.cfg input[type=checkbox]:checked{background:#3478f6}
+.cfg input[type=checkbox]:checked:before{transform:translateX(16px)}
+.cfg .networkCols input{width:170px}
+.cfg :is(p,small,.packetTip){font-size:12px;color:var(--muted)}
+.cfg p{margin:9px 0 2px}
+.cfg .declRow{margin:8px 0;flex-wrap:wrap}
+.cfg .declRow input{width:144px}
+.cfg .declRow small,.configActions small,.packetTip :is(span,button),.packetRow small:last-child{margin-left:auto}
+.cfg .cfgNote{padding:14px 16px;color:var(--blue);background:var(--soft);border-radius:10px;font-size:13px}
+#applied{display:grid;grid-template-columns:repeat(5,1fr);padding:9px 0 0}
+#applied div{text-align:center;border-right:1px solid var(--line)}
+#applied div:last-child{border:0}
+#applied b{display:block;margin-top:5px;font-size:16px}
+#cityList{display:flex;flex-wrap:wrap;gap:6px;margin-block:10px}
+#cityList button{font-size:12px;height:30px}
+.cfg .geoFields label{flex:1;color:var(--muted)}
+.cfg .geoFields input{width:100%;display:block;max-width:none}
+.cfg table{border-collapse:collapse;width:100%;font-size:14px;margin:0;text-align:left}
+.cfg :is(td,th){padding:7px 12px;border-bottom:1px solid var(--line);font-size:inherit;text-align:left;background:transparent}
+.cfg td:first-child{font-weight:600}
+.cfg th{background:var(--up);font-size:12px;font-weight:400}
+.cfg :is(th,td:last-child){color:var(--muted)}
+.cfg td :is(input,select){width:128px;max-width:100%}
+.cfg tr:last-child td{border:none}
+.cfg .sheet:has(>table){padding:14px 0 0;overflow:hidden}
+.cfg .sheet:has(>table)>h3{padding-inline:18px;border:0;margin:0}
+.configActions{padding:12px 14px;flex:none;flex-wrap:wrap}
+.configActions button:nth-child(-n+3),.packetTip button{border-color:transparent;padding:6px}
+#packetWorkspace{display:grid;grid-template-columns:27% minmax(0,1fr);gap:12px;flex:1}
+.catalog>small{display:block;margin:13px 0 6px}
+.catalog>div{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.catalog button{font-size:12px;background:var(--up);border:0;justify-content:space-between;padding:6px;gap:2px;height:34px}
+.catalog button small{font:10px Consolas}
+.packetRow{border:1px dashed var(--line);padding:7px;border-radius:9px;background:var(--up);margin-bottom:8px;min-height:57px;flex-wrap:wrap}
+.packetRow.chosen{border:1px solid var(--blue);background:var(--soft)}
+.packetRow button{font-size:12px;color:var(--blue);height:32px;padding:5px 7px;gap:5px}
+.packetRow button svg{width:13px;height:13px}
+.cfg .offsets table{font:12px Consolas,monospace}
+.cfg .packetTip{min-height:32px}
+.cfg .offsets td:first-child{font-weight:400}
+@media(max-height:830px),(max-width:1250px){.cfg .settingRow{min-height:44px}.cfg .sheet{padding:10px 13px}.cfg :is(button,select,input:not([type=checkbox])){height:32px;padding-block:5px}.cfg .packetRow{min-height:44px;padding:5px}.cfg .configActions button{padding-inline:6px;font-size:13px}.catalog button{font-size:11px}.cfg .configScroll{gap:9px}.cfg .networkCols input{max-width:52%}}
+@media(max-width:1060px){body .wrap{grid-template-columns:154px minmax(0,1fr)}.cfg .networkCols{grid-template-columns:1fr}.cfg .settingCols{grid-template-columns:1fr}#packetWorkspace{grid-template-columns:1fr}.catalog>div{grid-template-columns:repeat(4,1fr)}}
+
+.cfg .calTools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#calDefault{margin-left:auto}
+#calBadge,#calMode{font-size:12px;background:var(--up);color:var(--muted);padding:5px 8px;border-radius:6px}
+#calPanels .matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#calPanels .matrix span{font:13px Consolas,monospace;text-align:center;padding:9px 3px;background:var(--up);border-radius:5px;overflow:auto}
+#calPanels .matrix .modified{color:var(--blue);background:var(--soft)}
+#calPanels p{margin:16px 0 8px}
+:root[data-theme=dark] .cfg header span,:root[data-theme=dark] #anchorTag{background:#183f3c;color:#58d7af}
+
+
+.cfg .review{font-size:13px;color:var(--muted);max-height:76px;overflow:auto}
+.cfg .review:empty{display:none}
+.cfg input.inactive:not(:focus){opacity:.62}
+.cfg .packetRow .dropAt{box-shadow:-3px 0 var(--blue)}
+.cfg .packetRow.dropEnd{outline:2px dashed var(--blue)}
+
+
+.nav [data-view].hasDraft::after{content:"";width:6px;height:6px;border-radius:50%;margin-left:auto;background:var(--accent)}
+

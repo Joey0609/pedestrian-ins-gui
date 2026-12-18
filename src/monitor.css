@@ -1,0 +1,118 @@
+/* V2.1 监测、管理工作区。仅作用于详情页。 */
+body main .monitor{--up:#f5f7fb;display:flex;flex-direction:column;gap:14px;min-height:100%;padding:0;background:none;box-shadow:none;color:var(--text);font-size:14px}
+:root[data-theme=dark] body main .monitor{--up:#253144}
+body main .monitor.hidden,.monitor [hidden],body main .cfg.hidden{display:none!important}
+.monitor,.monitor *{box-sizing:border-box}
+.monitor .pane,.monitor .ota-file,.monitor .ota-targets{border:1px solid var(--border);background:var(--card);border-radius:13px;padding:16px;min-width:0}
+.monitor h3,.monitor .bar,.monitor button,.monitor .pair,.monitor .ranges{display:flex;align-items:center;gap:9px;color:inherit}
+.monitor h3{font-size:16px;margin:0;font-weight:600}
+.monitor h3 svg{color:var(--accent)}
+.monitor svg{width:18px;height:18px;flex-shrink:0}
+.monitor small,.monitor .pair>span:first-child,.monitor .summary,.monitor #recentActions{color:var(--muted);font-size:13px}
+.monitor .bar>i{flex:1}
+.monitor .pair{padding:11px 0;border-bottom:1px solid var(--border);justify-content:space-between;min-height:39px}
+.monitor .pair:last-child{border:none}
+.monitor .pair b{font-weight:500}
+.monitor .twins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.monitor button,.monitor select{background:transparent;color:var(--text);font:inherit;cursor:pointer;margin:0;padding:7px 9px;border:none;border-radius:8px;justify-content:center;transition:background .15s;white-space:nowrap}
+.monitor select,.monitor button.edge,.monitor button.secondary{border:1px solid var(--border);background:var(--card)}
+.monitor button:disabled{opacity:.45;cursor:default}
+.monitor button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+.monitor .tool{width:32px;height:32px;padding:0}
+.monitor .axis{font-size:13px;color:var(--accent);padding:5px}
+.monitor .axis b{font-size:12px;min-width:42px;font-weight:500}
+.monitor .off{opacity:.36}
+.monitor .ranges{padding:3px;background:var(--up);gap:1px;border-radius:8px}
+.monitor .ranges button{font-size:13px;padding:5px 10px}
+.monitor .ranges .on{color:var(--accent);background:var(--card);box-shadow:0 1px 4px #162e5b15}
+.monitor .readings{display:grid;grid-template-columns:repeat(4,1fr)}
+.monitor .readings .pair{flex-direction:column;gap:5px;border:0;border-right:1px solid var(--border);padding:0}
+.monitor .readings .pair:last-child{border:0}
+.monitor .readings b{font-size:20px;font-weight:600}
+.monitor .primaryPlot,.monitor .wavePane,.monitor .trace,.monitor .modelPane{display:flex;flex-direction:column;flex:1;min-height:220px;gap:12px}
+.monitor .primaryPlot{min-height:410px}
+.monitor .split{grid-template-columns:minmax(0,1.9fr) minmax(270px,1fr);flex:1.9;min-height:290px}
+.monitor .trace{min-height:270px}
+.monitor .modelPane{background:radial-gradient(ellipse at 35% 25%,var(--card),var(--up))}
+.monitor .graph,.monitor .modelPane .model{position:relative;min-height:0;flex:1}
+.monitor .graph canvas,.monitor .modelPane canvas{width:100%;height:100%;position:absolute;inset:0;touch-action:none}
+.monitor .wavePane canvas{cursor:crosshair}
+.monitor .trace canvas{cursor:grab}
+.monitor .graph output,.monitor .options{position:absolute;top:5px;right:10px;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;white-space:pre;pointer-events:none}
+.monitor .options{pointer-events:auto;display:flex;align-items:center;gap:8px}
+.monitor output:empty{display:none}
+.monitor .stack{position:absolute;right:8px;bottom:56px;border:1px solid var(--border);border-radius:9px;background:var(--card)}
+.monitor .pane.maximized{position:fixed;inset:0;z-index:70;height:auto;max-height:none}
+.monitor #angles{color:var(--muted);text-align:center;font-size:13px;white-space:nowrap;margin:0}
+.monitor #lockBadge{color:var(--muted);background:var(--up);border-radius:6px;padding:4px 7px;font-size:12px}
+.monitor #lockBadge.ok{background:#12a78619;color:#12a786}
+#dataView.monitor .liveData{display:block}
+#dataView.monitor table{margin-top:10px;border-collapse:collapse;table-layout:fixed}
+#dataView.monitor :is(td,th){background:none;color:var(--text);border:0;border-bottom:1px solid var(--border);padding:6px 12px;text-align:left;font-size:14px}
+#dataView.monitor th{background:var(--up);font-weight:500;color:var(--muted);padding-block:10px}
+#dataView.monitor td:last-child,#dataView.monitor th:last-child{width:68px}
+#dataView .copy{font-family:Consolas,monospace;font-size:15px;padding-left:0}
+.monitor #delta,.monitor #deviceAlias,.monitor #upgradeNow{color:var(--accent)}
+.monitor #disconnectOne{color:#df5353}
+.monitor #advanced{align-self:flex-start;font-size:13px}
+.monitor .actions{margin:14px 0;flex-wrap:wrap}
+.monitor .summary{background:var(--up);padding:10px;border-radius:7px}
+.monitor #recentActions{padding-top:12px;white-space:pre-line;line-height:2;max-height:198px;overflow:auto}
+.monitor #versionLabel{margin-left:auto}
+.monitor .legacy{height:auto}
+@media(max-height:810px){body main .monitor{gap:10px}.monitor .pair{min-height:32px;padding-block:6px}.monitor .pane{padding:12px}#dataView.monitor td{padding-block:3px}.monitor .actions{margin:8px 0}.monitor .readings b{font-size:17px}}
+@media(max-width:1120px){.monitor .wavePane .bar{gap:4px}.monitor .axis b{display:none}.monitor .modelPane #angles{font-size:11px}.monitor button.edge{padding:6px;font-size:13px}}
+@media(max-width:930px){.monitor .bar{flex-wrap:wrap}.monitor .twins{grid-template-columns:1fr}.monitor .split{min-height:560px}.monitor .wavePane{min-height:290px}}
+
+#otaHost .ota-modal,#otaHost .ota-device-list,#otaHost .ota-progress-list{display:flex;flex-direction:column;gap:12px}
+#otaHost .ota-device-row,#otaHost .ota-device-actions,#otaHost .ota-device-tail,#otaHost .ota-device-toolbar,#otaHost .ota-footer,#otaHost .ota-footer-actions,#otaHost .ota-progress-head,#otaHost .ota-progress-track,#otaHost .ota-file-info{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#otaHost .ota-device-row,#otaHost .ota-progress-row{border-bottom:1px solid var(--border);padding:9px 0}
+#otaHost .ota-device-list{gap:0}
+#otaHost .ota-device-check{order:3;width:17px;height:17px;accent-color:#3478f6}
+#otaHost .ota-device-tail,#otaHost .ota-footer-actions,#otaHost .ota-progress-status{margin-left:auto}
+#otaHost .ota-subtitle,#otaHost .ota-file-info,#otaHost .ota-device-meta,#otaHost .ota-progress-track{color:var(--muted);font-size:13px}
+#otaHost .ota-dropzone{background:var(--up);border:1px dashed var(--border);padding:20px;text-align:center;margin:12px 0;cursor:pointer;border-radius:9px}
+#otaHost .ota-dropzone:hover,#otaHost .ota-dropzone.dragover{color:var(--accent);border-color:var(--accent)}
+#otaHost .ota-device-toolbar{justify-content:flex-end;margin-top:-24px}
+#otaHost .ota-footer{margin-top:14px}
+#otaHost .ota-targets button{font-size:13px}
+#otaHost button.primary{color:white;background:#2468e5;padding:9px 22px}
+#otaHost .ota-progress-bar{flex:1;height:6px;background:var(--up);border-radius:6px;overflow:hidden}
+#otaHost .ota-progress-fill{background:#3478f6;height:100%}
+#otaHost .ota-progress-fill-ack{background:#12a786}
+#otaHost h3{margin-bottom:10px}
+
+
+.monitor .viewHead{display:flex;gap:9px;align-items:center;height:33px;flex:none}
+.monitor .viewHead h2{font-size:20px;margin:0}
+.monitor .viewHead small,.monitor .viewHead span{background:var(--up);font-size:12px;color:var(--muted);padding:4px 8px;border-radius:6px}
+.monitor .viewHead span{margin-left:auto;background:#12a78619;color:#008867}
+:root[data-theme=dark] .monitor .viewHead span{color:#58d7af}
+.monitor .viewHead span.inactive,.cfg header span.inactive{color:var(--muted);background:var(--up)}
+.monitor .trackMetrics{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--border);padding-top:8px}
+.monitor .trackMetrics>div{font-size:12px;color:var(--muted);text-align:center;border-right:1px solid var(--border)}
+.monitor .trackMetrics>div:last-child{border:0}
+.monitor .trackMetrics b{color:var(--text);display:block;font-size:14px;margin-top:2px;font-weight:600}
+#management.monitor .readings .pair{flex-direction:row;justify-content:center;align-items:center;gap:12px}
+#management.monitor .readings b{font-size:16px}
+#management.monitor .actions small{width:40px}
+#management.monitor h3{border-bottom:1px solid var(--border);padding-bottom:8px}
+#management.monitor .summary{background:none;border-top:1px solid var(--border);border-radius:0;padding:8px 0 0}
+#management.monitor .actions{margin:8px 0}
+.monitor .modelPane #angles{font-size:12px}
+#overview.monitor .model{margin:8% 5%}
+@media(max-height:810px){#overview.monitor .model{margin:2%}.monitor .trackMetrics{padding-top:5px}.monitor .trackMetrics b{font-size:13px}}
+
+
+@media(max-height:810px){
+ #management.monitor{gap:8px}
+ #management.monitor .pane{padding:10px 12px}
+ #management.monitor .pair{min-height:30px;padding-block:5px}
+ #management.monitor .actions{margin:5px 0}
+}
+#otaHost .ota-device-check{appearance:none;position:relative;width:34px;height:19px;border-radius:14px;background:#9aaabe;cursor:pointer;transition:background .16s}
+#otaHost .ota-device-check:checked{background:#3478f6}
+#otaHost .ota-device-check:before{content:'';position:absolute;left:3px;top:3px;width:13px;height:13px;border-radius:50%;background:white;transition:transform .16s}
+#otaHost .ota-device-check:checked:before{transform:translateX(15px)}
+#otaHost .ota-device-check:disabled{opacity:.45}
+

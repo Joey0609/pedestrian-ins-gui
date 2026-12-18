@@ -1,7 +1,11 @@
+import {createHealth} from './device-health.js';
 import { isIPv4Address, escapeHtml } from './utils.js';
 import { modalCloseButton } from './dialogs.js';
 
-export function createDevices({ electronAPI, attitude, tracks, recording, navigation, dialogs, showNotification }) {
+export function createDevices({ reset, electronAPI, attitude, tracks, recording, navigation, dialogs, showNotification }) {
+const health=createHealth(),listeners=new Set();
+function subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)}
+
 let connections = [];
 let currentPage = 'attitude';
 const NAME_KEY = 'wj.deviceNames';
@@ -57,6 +61,8 @@ function updateTabSlider() {
 }
 
 function showDisconnectModal() {
+  const connections=attitude.targets();
+  if(!connections.length)return showNotification("请选择在线设备","warning");
   const html = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
       <h3 style="margin:0">断开设备连接</h3>
@@ -75,7 +81,7 @@ function showDisconnectModal() {
       `).join('')}
     </div>
     <div style="display:flex;gap:8px;margin-top:16px">
-      <button id="disconnect-all" class="danger" style="flex:1">断开所有设备</button>
+      <button id="disconnect-all" class="danger" style="flex:1">断开列表设备</button>
       <button id="close-disconnect" class="secondary" style="flex:1">取消</button>
     </div>
   `;
@@ -95,7 +101,7 @@ function showDisconnectModal() {
       const ip = btn.dataset.ip;
       await disconnectDevice(ip);
       // Refresh modal
-      if (connections.length > 0) {
+      if (attitude.targets().length > 0) {
         showDisconnectModal();
       } else {
         dialogs.hide();
@@ -110,7 +116,7 @@ function showDisconnectModal() {
       await disconnectDevice(ip);
     }
     dialogs.hide();
-    showNotification('已断开所有设备', 'success');
+    showNotification('已断开列表设备', 'success');
   });
 }
 
@@ -125,7 +131,7 @@ async function disconnectDevice(ip) {
     }
     
     // Clean up 3D renderer for this device
-    attitude.disposeDeviceRenderer(ip);
+    reset.disconnect(ip);health.disconnect(ip);
     
     // Remove from tracks
     tracks.removeDevice(ip);
@@ -195,6 +201,14 @@ function switchToPage(page) {
   }
 
   currentPage = page;
+  const scope=document.getElementById('target-scope');
+  const globalPages=['attitude','track','navigation'];
+  if(!globalPages.includes(page)){
+    if(globalPages.includes(prevPage))scope.dataset.previous=scope.value;
+    scope.value='current'
+  }else if(!globalPages.includes(prevPage)){
+    scope.value=scope.dataset.previous||'all'
+  }
   
   // Update page-tab active states
   document.querySelectorAll('.page-tab').forEach(btn => {
@@ -309,6 +323,7 @@ function addDeviceTab(ip, type = null) {
 let oldLength = 0;
 async function listConns() {
   const list = await electronAPI.listConnections();
+  for (const c of connections) if (!(list||[]).some(n=>n.ip===c.ip&&n.state==='open')) {reset.disconnect(c.ip);health.disconnect(c.ip)}
   connections = (list || []).map((c) => ({ ...c, name: getDeviceName(c.ip), type: c.type || getTransportTypeById(c.ip) }));
 
   const tabsRoot = document.getElementById('device-tabs');
@@ -345,6 +360,11 @@ async function listConns() {
 
 function bindFrameMessages() {
 window.addEventListener('message', (event) => {
+  if(event.data?.type==='navigation-reset'){
+    const frame=[...document.querySelectorAll('.device-iframe')].find(f=>f.contentWindow===event.source&&f.dataset.ip===currentPage);
+    if(frame)reset.request(event.data.positionOnly===true,currentPage);
+    return;
+  }
   if (event.data && event.data.type === 'imu-command') {
     const command = event.data.command;
     console.log('Received command from iframe:', command);
@@ -408,6 +428,7 @@ electronAPI.onWSMessage((msg) => {
   let isNew = false;
   const sourceType = msg.source || getTransportTypeById(msg.ip);
   if (idx >= 0) {
+    connections[idx].state="open";
     connections[idx].lastMsg = msg.msg;
     if (!connections[idx].type) connections[idx].type = sourceType;
   } else {
@@ -428,29 +449,22 @@ electronAPI.onWSMessage((msg) => {
     if (decoded) Object.assign(data, decoded);
   }
 
-  // The card may have been created before the first data frame (settings/info
-  // messages arrive first), so swap in the right board once the family shows up.
-  if (data && data.protocolFamily) {
-    const familyConn = connections.find(c => c.ip === ip);
-    if (familyConn && familyConn.family !== data.protocolFamily) {
-      familyConn.family = data.protocolFamily;
-      if (attitude && typeof attitude.setDeviceFamily === 'function') {
-        attitude.setDeviceFamily(ip, data.protocolFamily);
-      }
-    }
-  }
-
-  // 在数据解码/合并之后再更新网格，确保姿态模型读取到最新 quat
-  attitude.layoutGrid(isNew);
-  
+  if (isNew || !attitude.online.get(ip)) attitude.layoutGrid(true);
+  if(data.timestamp!=null||typeof data.data==='string'&&Number(data.ts)>4)health.observe(ip,data,msg.hostReceivedAtMs,attitude.samples.get(ip)?.refresh_hz);
+  attitude.ingest(ip,data);
+  if([0,1,2].includes(data.ts))for(const fn of listeners)fn(ip,data);
+  const allowPosition=reset.accept(ip,data);
   // Record data if recording is active
   if (recording.isRecording() && data.timestamp) {
+    data.deviceHz=attitude.samples.get(ip)?.refresh_hz;
     recording.recordIMUData(ip, data, msg.hostReceivedAtMs);
   }
   
   // Forward data to device page iframe if exists
   const deviceIframe = document.querySelector(`.device-iframe[data-ip="${ip}"]`);
   if (deviceIframe && deviceIframe.contentWindow) {
+    if([0,1,2].includes(data.ts))deviceIframe.receiveSettings?.(data);
+    deviceIframe.pushSample?.(data);
     try {
       deviceIframe.contentWindow.postMessage({
         type: 'imu-data',
@@ -463,7 +477,7 @@ electronAPI.onWSMessage((msg) => {
     }
   }
   
-  tracks.recordPosition(ip, data);
+  if (allowPosition && attitude.samples.get(ip)?.ins_enabled!==false) tracks.recordPosition(ip,data);
   
 });
 }
@@ -472,5 +486,5 @@ function startPolling() {
 setInterval(listConns, 1000);
 }
 
-return { bindFrameMessages, start, startPolling, listConns, disconnectDevice, showDisconnectModal, getDeviceName, getTransportTypeById, switchToPage, getConnections: () => connections, getCurrentPage: () => currentPage };
+return { writing:new Set(),subscribe,log:health.log,diagnostics:health.diagnostics,settingsFor:ip=>attitude.samples.get(ip),targets:attitude.targets,showRenameModal, bindFrameMessages, start, startPolling, listConns, disconnectDevice, showDisconnectModal, getDeviceName, getTransportTypeById, switchToPage, getConnections: () => connections, getCurrentPage: () => currentPage };
 }

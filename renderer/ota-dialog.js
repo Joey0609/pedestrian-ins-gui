@@ -1,7 +1,9 @@
-﻿import { escapeHtml, formatBytesForOta, otaRowKey } from './utils.js';
+import { escapeHtml, formatBytesForOta, otaRowKey } from './utils.js';
+import {icon} from './studio-icons.js';
 import { modalCloseButton } from './dialogs.js';
 
-export function createOtaDialog({ electronAPI, getConnections, getTransportTypeById, listConns, dialogs, showNotification }) {
+export function createOtaDialog({ devices,recording,electronAPI, getConnections, getTransportTypeById, listConns, dialogs, showNotification }) {
+let root=null;
 let otaUiState = {
   modalOpen: false,
   running: false,
@@ -11,10 +13,10 @@ let otaUiState = {
   versionMap: {},
 };
 
-function getOtaDeviceCandidates() {
+function getOtaDeviceCandidates(all) {
   const seen = new Set();
-  return (getConnections() || []).filter((conn) => {
-    if (!conn || !conn.ip) return false;
+  return ((all?devices.getConnections():getConnections()) || []).filter((conn) => {
+    if (!conn || !conn.ip || conn.state!=='open') return false;
     if (seen.has(conn.ip)) return false;
     seen.add(conn.ip);
     return true;
@@ -32,10 +34,10 @@ function getOtaDeviceCandidates() {
 }
 
 function renderOtaFileInfo() {
-  if (!dialogs.content) return;
-  const infoEl = dialogs.content.querySelector('#ota-file-info');
-  const pathEl = dialogs.content.querySelector('#ota-file-path');
-  const dropzone = dialogs.content.querySelector('#ota-dropzone');
+  if (!root) return;
+  const infoEl = root.querySelector('#ota-file-info');
+  const pathEl = root.querySelector('#ota-file-path');
+  const dropzone = root.querySelector('#ota-dropzone');
   if (!infoEl || !pathEl) return;
 
   if (!otaUiState.firmware) {
@@ -70,6 +72,7 @@ function renderOtaFileInfo() {
 }
 
 async function setOtaFirmwareFile(filePath) {
+  if (otaUiState.running) return false;
   if (!filePath || typeof filePath !== 'string') return false;
   if (!filePath.toLowerCase().endsWith('.bin')) {
     showNotification('仅支持 .bin 固件文件', 'warning');
@@ -82,6 +85,7 @@ async function setOtaFirmwareFile(filePath) {
     return false;
   }
 
+  if(otaUiState.running)return false;
   otaUiState.filePath = filePath;
   otaUiState.firmware = info;
   renderOtaFileInfo();
@@ -90,13 +94,13 @@ async function setOtaFirmwareFile(filePath) {
 }
 
 function getCheckedOtaTargets() {
-  if (!dialogs.content) return [];
-  return Array.from(dialogs.content.querySelectorAll('.ota-device-check:checked')).map((el) => el.dataset.target);
+  if (!root) return [];
+  return Array.from(root.querySelectorAll('.ota-device-check:checked')).map((el) => el.dataset.target);
 }
 
 function upsertOtaProgressRow(target) {
-  if (!dialogs.content) return null;
-  const list = dialogs.content.querySelector('#ota-progress-list');
+  if (!root) return null;
+  const list = root.querySelector('#ota-progress-list');
   if (!list) return null;
 
   const key = otaRowKey(target);
@@ -126,7 +130,7 @@ function upsertOtaProgressRow(target) {
 }
 
 function applyOtaProgressToRow(target, payload) {
-  if (!dialogs.content) return;
+  if (!root) return;
   const row = upsertOtaProgressRow(target);
   if (!row) return;
 
@@ -177,7 +181,7 @@ function applyOtaProgressToRow(target, payload) {
 }
 
 function setOtaControlsDisabled(disabled) {
-  if (!dialogs.content) return;
+  if (!root) return;
   const ids = [
     '#ota-select-all',
     '#ota-clear-all',
@@ -185,22 +189,22 @@ function setOtaControlsDisabled(disabled) {
     '#ota-close-x',
   ];
   ids.forEach((selector) => {
-    const el = dialogs.content.querySelector(selector);
+    const el = root.querySelector(selector);
     if (el) el.disabled = !!disabled;
   });
 
-  dialogs.content.querySelectorAll('.ota-device-check').forEach((el) => {
+  root.querySelectorAll('.ota-device-check').forEach((el) => {
     el.disabled = !!disabled;
   });
 
-  dialogs.content.querySelectorAll('.ota-device-action-btn').forEach((el) => {
+  root.querySelectorAll('.ota-device-action-btn').forEach((el) => {
     el.disabled = !!disabled;
   });
 }
 
 function updateOtaDeviceVersionHint(target, text) {
-  if (!dialogs.content || !target) return;
-  const row = Array.from(dialogs.content.querySelectorAll('.ota-device-row')).find((el) => el.dataset.target === String(target));
+  if (!root || !target) return;
+  const row = Array.from(root.querySelectorAll('.ota-device-row')).find((el) => el.dataset.target === String(target));
   if (!row) return;
   const meta = row.querySelector('.ota-device-meta');
   if (!meta) return;
@@ -208,12 +212,12 @@ function updateOtaDeviceVersionHint(target, text) {
 }
 
 function replaceOtaTargetInModal(oldTarget, newTarget) {
-  if (!dialogs.content) return;
+  if (!root) return;
   const oldKeyText = String(oldTarget || '');
   const newKeyText = String(newTarget || '');
   if (!oldKeyText || !newKeyText || oldKeyText === newKeyText) return;
 
-  const row = Array.from(dialogs.content.querySelectorAll('.ota-device-row')).find((el) => el.dataset.target === oldKeyText);
+  const row = Array.from(root.querySelectorAll('.ota-device-row')).find((el) => el.dataset.target === oldKeyText);
   if (row) {
     row.dataset.target = newKeyText;
     const check = row.querySelector('.ota-device-check');
@@ -227,7 +231,7 @@ function replaceOtaTargetInModal(oldTarget, newTarget) {
 
   const oldProgressKey = otaRowKey(oldKeyText);
   const newProgressKey = otaRowKey(newKeyText);
-  const progressRow = dialogs.content.querySelector(`.ota-progress-row[data-key="${oldProgressKey}"]`);
+  const progressRow = root.querySelector(`.ota-progress-row[data-key="${oldProgressKey}"]`);
   if (progressRow) {
     progressRow.dataset.key = newProgressKey;
     const deviceEl = progressRow.querySelector('.ota-progress-device');
@@ -248,7 +252,7 @@ function replaceOtaTargetInModal(oldTarget, newTarget) {
 }
 
 async function fetchAndApplyOtaVersions(targets) {
-  if (!dialogs.content || !Array.isArray(targets) || targets.length === 0) return;
+  if (!root || !Array.isArray(targets) || targets.length === 0) return;
 
   const response = await electronAPI.queryOtaDeviceVersions({ targets });
   if (!response || !response.ok || !response.versions) {
@@ -258,7 +262,8 @@ async function fetchAndApplyOtaVersions(targets) {
     return;
   }
 
-  Object.entries(response.versions).forEach(([target, info]) => {
+  targets.forEach(target => {
+    const info=response.versions[target];
     const versionText = info && info.ok && info.version
       ? info.version
       : '未知（获取失败）';
@@ -267,8 +272,14 @@ async function fetchAndApplyOtaVersions(targets) {
   });
 }
 
-function showOtaModal() {
-  const candidates = getOtaDeviceCandidates();
+function showOtaModal(host=null,ip=null) {
+  if(otaUiState.running && root?.isConnected && (root.id!=='otaHost'||root.ownerDocument.defaultView?.frameElement?.isConnected)){
+    if(host===root)return;
+    if(host && root.id==='otaHost'){host.replaceChildren(...root.childNodes);root=host;return}
+    return showNotification('升级进行中，请在固件升级页查看','info')
+  }
+  if(root?.id==='otaHost' && root!==host)root.replaceChildren();
+  const candidates = getOtaDeviceCandidates(!!host);
   if (candidates.length === 0) {
     showNotification('当前没有可升级的已连接设备', 'warning');
     return;
@@ -276,9 +287,9 @@ function showOtaModal() {
 
   const rowsHtml = candidates.map((item) => `
     <div class="ota-device-row" data-target="${escapeHtml(item.id)}">
-      <input class="ota-device-check" type="checkbox" data-target="${escapeHtml(item.id)}" checked />
+      <input class="ota-device-check" type="checkbox" data-target="${escapeHtml(item.id)}" ${recording.isRecording(item.id)?'disabled':!ip||ip===item.id?'checked':''} />
       <div class="ota-device-main">
-        <div class="ota-device-id">${escapeHtml(item.id)}</div>
+        <div class="ota-device-id">${escapeHtml(devices.getDeviceName(item.id))} ${devices.getDeviceName(item.id)===item.id?'':escapeHtml(item.id)}${recording.isRecording(item.id)?' · 录制中':''}</div>
         <div class="ota-device-meta">当前版本: 获取中...</div>
       </div>
       <div class="ota-device-tail">
@@ -298,16 +309,18 @@ function showOtaModal() {
         ${modalCloseButton('ota-close-x')}
       </div>
       <div class="ota-subtitle">选择目标设备和固件后开始升级。升级期间会自动校验传输、等待设备重启并验证新版本。</div>
-      <div class="ota-device-toolbar">
-        <button id="ota-select-all">全选</button>
-        <button id="ota-clear-all" class="secondary">取消全选</button>
-      </div>
-      <div id="ota-device-list" class="ota-device-list">${rowsHtml}</div>
+      <div class="ota-file"><h3>${icon('upload')}本地固件</h3>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span id="ota-file-path" class="ota-subtitle">未选择固件文件</span>
       </div>
       <div id="ota-dropzone" class="ota-dropzone">拖拽 .bin 到此区域，或点击此区域选择固件</div>
       <div id="ota-file-info" class="ota-file-info"></div>
+      </div><div class="ota-targets"><h3>${icon('chip')}目标设备</h3>
+      <div class="ota-device-toolbar">
+        <button id="ota-select-all">全选</button>
+        <button id="ota-clear-all" class="secondary">取消全选</button>
+      </div>
+      <div id="ota-device-list" class="ota-device-list">${rowsHtml}</div>
       <div id="ota-progress-list" class="ota-progress-list"></div>
       <div class="ota-footer">
         <div id="ota-footer-hint" class="ota-subtitle">等待开始升级</div>
@@ -316,7 +329,7 @@ function showOtaModal() {
           <button id="ota-interrupt-btn" class="secondary">中断升级</button>
         </div>
       </div>
-    </div>
+    </div></div>
   `;
 
   const closeModalSafely = () => {
@@ -328,10 +341,15 @@ function showOtaModal() {
     dialogs.hide();
   };
 
-  dialogs.show(html, { onRequestClose: closeModalSafely });
+  if(host){
+    root=host;root.innerHTML=html;
+    root.querySelector('.ota-header').hidden=true;
+  }else{
+    dialogs.show(html, { onRequestClose: closeModalSafely });root=dialogs.content;
+  }
   otaUiState.modalOpen = true;
-  dialogs.content.querySelector('#ota-close-x').addEventListener('click', closeModalSafely);
-  const interruptBtn = dialogs.content.querySelector('#ota-interrupt-btn');
+  root.querySelector('#ota-close-x').addEventListener('click', closeModalSafely);
+  const interruptBtn = root.querySelector('#ota-interrupt-btn');
   if (interruptBtn) {
     interruptBtn.disabled = true;
     interruptBtn.addEventListener('click', async () => {
@@ -339,7 +357,7 @@ function showOtaModal() {
       try {
         await electronAPI.interruptOta();
         showNotification('已请求中断升级，等待设备返回...', 'warning');
-        const hint = dialogs.content.querySelector('#ota-footer-hint');
+        const hint = root.querySelector('#ota-footer-hint');
         if (hint) hint.textContent = '正在中断升级任务...';
       } catch (e) {
         showNotification(`中断请求失败: ${(e && e.message) || e}`, 'error');
@@ -347,23 +365,24 @@ function showOtaModal() {
     });
   }
 
-  dialogs.content.querySelector('#ota-select-all').addEventListener('click', () => {
-    dialogs.content.querySelectorAll('.ota-device-check').forEach((el) => {
-      el.checked = true;
+  root.querySelector('#ota-select-all').addEventListener('click', () => {
+    root.querySelectorAll('.ota-device-check').forEach((el) => {
+      if(!el.disabled)el.checked = true;
     });
   });
 
-  dialogs.content.querySelector('#ota-clear-all').addEventListener('click', () => {
-    dialogs.content.querySelectorAll('.ota-device-check').forEach((el) => {
+  root.querySelector('#ota-clear-all').addEventListener('click', () => {
+    root.querySelectorAll('.ota-device-check').forEach((el) => {
       el.checked = false;
     });
   });
 
-  const deviceList = dialogs.content.querySelector('#ota-device-list');
+  const deviceList = root.querySelector('#ota-device-list');
   if (deviceList) {
     deviceList.addEventListener('click', async (e) => {
       const btn = e.target.closest('.ota-device-action-btn');
-      if (!btn || !dialogs.content.contains(btn)) return;
+      if (!btn || !root.contains(btn)) return;
+      if(recording.isRecording(btn.dataset.target)&&btn.dataset.action==='reconnect')return showNotification('录制中无法重连目标设备','warning');
       e.preventDefault();
       e.stopPropagation();
 
@@ -426,7 +445,7 @@ function showOtaModal() {
     });
   }
 
-  const dropzone = dialogs.content.querySelector('#ota-dropzone');
+  const dropzone = root.querySelector('#ota-dropzone');
   dropzone.addEventListener('click', async () => {
     const selected = await electronAPI.selectOtaBin();
     if (!selected || selected.canceled) return;
@@ -454,9 +473,10 @@ function showOtaModal() {
     applyOtaProgressToRow(target, otaUiState.progressMap[target]);
   });
 
-  fetchAndApplyOtaVersions(candidates.map((item) => item.id));
+  fetchAndApplyOtaVersions(candidates.map((item) => item.id)).catch(()=>showNotification('读取固件版本失败','warning'));
+  if(otaUiState.running)setOtaControlsDisabled(true);
 
-  dialogs.content.querySelector('#ota-start-btn').addEventListener('click', async () => {
+  root.querySelector('#ota-start-btn').addEventListener('click', async () => {
     const targets = getCheckedOtaTargets();
     if (targets.length === 0) {
       showNotification('请至少勾选一个设备', 'warning');
@@ -467,11 +487,16 @@ function showOtaModal() {
       return;
     }
 
+    if(targets.some(id=>devices.writing.has(id)))return showNotification('请等待配置回读完成','warning');
+    if(targets.some(id=>recording.isRecording(id)))return showNotification('请先停止目标设备的录制','warning');
+    if(targets.some(id=>!devices.getConnections().some(c=>c.ip===id&&c.state==='open')))return showNotification('目标设备已离线','warning');
+    if(otaUiState.running)return;
+    targets.forEach(id=>devices.log(id,'开始固件升级'));
     otaUiState.running = true;
     document.getElementById('btn-ota').classList.add('running');
     setOtaControlsDisabled(true);
     if (interruptBtn) interruptBtn.disabled = false;
-    const hint = dialogs.content.querySelector('#ota-footer-hint');
+    const hint = root.querySelector('#ota-footer-hint');
     if (hint) hint.textContent = 'OTA 执行中，请保持设备供电与链路稳定...';
 
     targets.forEach((target) => {
@@ -490,6 +515,10 @@ function showOtaModal() {
         filePath: otaUiState.filePath,
       });
 
+      for(const id of targets){
+        const row=result?.results?.find(r=>r.target===id);
+        devices.log(id,row?.ok?'固件升级成功':row?.error||result?.error||'升级结果请查看任务状态')
+      }
       if (!result || !result.ok) {
         showNotification(`升级任务启动失败: ${result && result.error ? result.error : 'unknown'}`, 'error');
       } else {
@@ -502,6 +531,7 @@ function showOtaModal() {
         }
       }
     } catch (e) {
+      targets.forEach(id=>devices.log(id,'升级异常 · '+(e.message||'未知错误')));
       showNotification(`升级执行异常: ${(e && e.message) || e}`, 'error');
     } finally {
       otaUiState.running = false;
@@ -519,11 +549,11 @@ electronAPI.onOtaProgress((event) => {
   const prev = otaUiState.progressMap[event.target] || {};
   otaUiState.progressMap[event.target] = { ...prev, ...event };
 
-  if (!otaUiState.modalOpen || !dialogs.content) return;
+  if (!otaUiState.modalOpen || !root) return;
   upsertOtaProgressRow(event.target);
   applyOtaProgressToRow(event.target, otaUiState.progressMap[event.target]);
 });
 }
 
-return { show: showOtaModal, start };
+return { show: showOtaModal, start, busy:()=>otaUiState.running };
 }

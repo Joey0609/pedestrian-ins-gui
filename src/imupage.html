@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8"/>
@@ -139,7 +139,7 @@
         .plot-chart{height:310px;width:100%;min-width:0;cursor:crosshair;max-width:100%;overflow:hidden}
         .plot-empty{padding:12px;border:1px dashed var(--border);border-radius:10px;color:var(--muted);text-align:center}
 
-        
+
 
         /* 设置区（拖拽轨道） */
         .palette{display:flex;flex-wrap:wrap;gap:8px;padding:8px;border-radius:8px;background:linear-gradient(90deg,transparent,var(--surface-soft))}
@@ -232,6 +232,7 @@
         }
 
     </style>
+<link rel="stylesheet" href="../renderer/card-layout.css"><link rel="stylesheet" href="./studio-detail.css"><link rel="stylesheet" href="./configuration.css"><link rel="stylesheet" href="monitor.css">
 </head>
 <body>
 <div class="notification-container" id="notificationContainer"></div>
@@ -259,9 +260,8 @@
                 <div>最后更新时间</div> <span id="lastUpdate">— —</span>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:8px;line-height:1.5;">
-                <button class="btn" id="setZeroBtn">设置零位</button>
-                <button class="btn" id="certAccelBtn">惯导重置</button>
-                <button class="btn" id="shutdownBtn" >关 机</button>
+                <button class="btn" id="setZeroBtn">重置航向</button>
+                <button class="btn" id="certAccelBtn">位置归零</button>
             </div>
         </div>
     </aside>
@@ -564,6 +564,8 @@
 <!-- 实时曲线渲染器：环形缓冲 + 像素聚合，替代 uPlot -->
 <script src="./realtime-plot.js"></script>
 <script src="./imuDataProcessor.js"></script>
+<script src="./wmm2025.js"></script>
+<script src="./studio-detail.js"></script>
 <script>
     // ===== 主题初始化（跟随主窗口 theme.css 的 data-theme 约定） =====
     (function () {
@@ -622,7 +624,7 @@ const plotStore = window.RealtimePlot.createStore();
     let plots = {main: null};
     let visibleSeries = []; // 当前主图的 series 列表
     let timeWindowMs = 5000000; // 默认 10秒窗口
-    
+
     // 刷新率计算相关
     let messageTimestamps = [];
     let currentRefreshRate = 0;
@@ -682,7 +684,7 @@ const plotStore = window.RealtimePlot.createStore();
         if (!pendingTransmitSettings) return;
         const pending = pendingTransmitSettings;
         const comparable = Object.keys(pending.values).filter(key => msg[key] !== undefined);
-        const mismatched = comparable.filter(key => Number(msg[key]) !== Number(pending.values[key]));
+        const mismatched = comparable.filter(key => key === 'mag_declination_deg' ? Math.abs(Number(msg[key])-pending.values[key])>0.00002 : Number(msg[key]) !== Number(pending.values[key]));
         if (comparable.length === Object.keys(pending.values).length && mismatched.length === 0) {
             clearTimeout(transmitCheckTimer);
             pendingTransmitSettings = null;
@@ -714,7 +716,7 @@ const plotStore = window.RealtimePlot.createStore();
         if (enabled) updateCustomSelect('refresh_hz', 200);
         applyRefreshRateLimitToFreqSelects(Number(getSelectValue(select)));
     }
-    
+
     // 初始化 buffers 结构
     function initBuffers() {
         // 存 timestamp + 若干序列，统一以 timestamp 数组为第0列
@@ -739,20 +741,20 @@ const plotStore = window.RealtimePlot.createStore();
     function updateRefreshRate() {
         const now = Date.now();
         messageTimestamps.push(now);
-        
+
         // 只保留最近1秒内的时间戳
         messageTimestamps = messageTimestamps.filter(ts => now - ts <= 1000);
-        
+
         // 计算当前刷新率
         const instantRate = messageTimestamps.length;
-        
+
         // 添加到历史记录
         refreshRateHistory.push(instantRate);
         if (refreshRateHistory.length > REFRESH_RATE_WINDOW) {
             refreshRateHistory.shift();
         }
     }
-    
+
     // 每秒更新一次刷新率显示
     setInterval(() => {
         if (refreshRateHistory.length > 0) {
@@ -779,7 +781,7 @@ const plotStore = window.RealtimePlot.createStore();
         });
     });
 
-    handleMainViewChange('dataView');
+    handleMainViewChange('overview');
 
     function handleMainViewChange(view) {
         setPlotRecordingActive(view === 'plotView');
@@ -816,15 +818,8 @@ const plotStore = window.RealtimePlot.createStore();
         return false;
     }
 
-    document.getElementById('setZeroBtn').addEventListener('click', () => {
-        if (sendCommand({cmd: 'setZero'})) showNotification("成功发送设置零位指令",'success');
-    });
-    document.getElementById('certAccelBtn').addEventListener('click', () => {
-        if (sendCommand({cmd: 'insZero'})) showNotification("成功发送惯导重置指令",'success');
-    });
-    document.getElementById('shutdownBtn').addEventListener('click', () => {
-        if (sendCommand({cmd: 'shutdown'})) showNotification("成功发送关机指令");
-    });
+    document.getElementById('setZeroBtn').onclick=()=>parent.postMessage({type:'navigation-reset',positionOnly:false},'*');
+    document.getElementById('certAccelBtn').onclick=()=>parent.postMessage({type:'navigation-reset',positionOnly:true},'*');
     // ===== 连接状态与消息接收（由主窗口转发） =====
     function setConnState(ok) {
         connected = ok === true;
@@ -887,7 +882,7 @@ const plotStore = window.RealtimePlot.createStore();
                 hasAuthoritativeConnectionState = true;
                 setConnState(message.connected);
             }
-            if (connected) refreshCurrentCalib();
+
             return;
         }
         if (message.type === 'imu-connection-state') {
@@ -897,7 +892,7 @@ const plotStore = window.RealtimePlot.createStore();
             const wasConnected = connected;
             hasAuthoritativeConnectionState = true;
             setConnState(message.connected);
-            if (connected && !wasConnected) refreshCurrentCalib();
+
             return;
         }
         if (message.type === 'imu-confirm-reset-response') {
@@ -919,17 +914,10 @@ const plotStore = window.RealtimePlot.createStore();
             }
             // Legacy parents can infer online from data, but cached data never overrides an explicit offline state.
             if (!hasAuthoritativeConnectionState) setConnState(true);
-            if (needsContext && connected) refreshCurrentCalib();
+
             handleIMU(message.data);
         }
     });
-
-    setTimeout(() => {
-        sendCommand({cmd: 'getSettings'});
-        sendCommand({cmd: 'getPacketList'});
-        sendCommand({cmd: 'getConnSettings'});
-        sendCommand({cmd: 'getDeviceInfos'});
-    }, 500);
 
     window.addEventListener('load', () => {
         setTimeout(() => {
@@ -1256,6 +1244,7 @@ const plotStore = window.RealtimePlot.createStore();
         if (msg.ts === 0) // 设置信息
         {
             const checkingTransmitSettings = pendingTransmitSettings !== null;
+            if(Number.isFinite(msg.mag_declination_deg)) document.getElementById('magDecl').value=msg.mag_declination_deg;
             const refreshHz = normalizeRefreshGear(Number(msg.refresh_hz));
             const ahrsMountMode = normalizeAhrsMountMode(Number(msg.ahrs_mount_mode));
             const insEnabled = normalizeInsEnabled(msg.ins_enabled);
@@ -1281,7 +1270,6 @@ const plotStore = window.RealtimePlot.createStore();
             }
             applyNavigationRatePolicy();
             if (checkingTransmitSettings) checkTransmitSettings(msg);
-            else showNotification("设备信息读取成功", 'success');
         } else if (msg.ts === 1) // 轨道信息
         {
             // 清空所有现有轨道
@@ -1307,7 +1295,7 @@ const plotStore = window.RealtimePlot.createStore();
                     });
                 });
 
-                showNotification("轨道配置已更新", 'success');
+
             }
         }
         else if (msg.ts === 2) // wifi设置信息
@@ -1320,7 +1308,7 @@ const plotStore = window.RealtimePlot.createStore();
             document.getElementById('udp_host_ip').value = msg.udp_host_ip || '';
             document.getElementById('udp_host_port').value = msg.udp_host_port || '';
             document.getElementById('udp_slave_port').value = msg.udp_recv_port || '';
-            showNotification("WiFi和蓝牙配置已更新", 'success');
+
         }
         else if (msg.ts === 3) // 系统信息
         {
@@ -1328,9 +1316,9 @@ const plotStore = window.RealtimePlot.createStore();
             document.getElementById('ip_addr').textContent = msg.ip_addr || '— —';
             document.getElementById('wifi_mac').textContent = msg.wifi_mac || '— —';
             document.getElementById('fw_version').textContent = msg.fw_version || '— —';
-            showNotification("设备信息已更新", 'success');
+
         }
-        else if (msg.ts === 4)// 惯导信息防止报错
+        else if (msg.ts === 4 || msg.ts === 6)// 惯导信息防止报错
         {}
         else { /* 正常数据 */
             lastTs = msg.ts;
@@ -1344,9 +1332,9 @@ const plotStore = window.RealtimePlot.createStore();
                 setTextIfChanged(batteryEl, msg.battery.toFixed(1) + ' %');
             }
             if (msg.data && typeof msg.data === 'string') {
-                const decoded = window.IMUDataProcessor.decodeIMUData(msg);
+                const decoded = msg.protocolFamily ? msg : window.IMUDataProcessor.decodeIMUData(msg);
                 if (!decoded) return;
-                Object.assign(msg, decoded);
+                if(decoded!==msg)Object.assign(msg, decoded);
                 // 同步协议族/传感器配置；布局变化时只在这里重建一次表格与下拉。
                 applyDeviceProfile(decoded);
             }
@@ -1374,7 +1362,7 @@ const plotStore = window.RealtimePlot.createStore();
             // 更新时间戳显示 / 数据表格（只在“实时数据”页可见时渲染）
             if (!isPlotViewActive) {
                 setTextIfChanged(tsDisplayEl, lastTs);
-                scheduleDataTableRender(msg);
+                if(!document.getElementById('dataView').classList.contains('hidden')) scheduleDataTableRender(msg);
             }
 
             // 推入缓冲区用于绘图
@@ -1857,7 +1845,7 @@ const plotStore = window.RealtimePlot.createStore();
 
     window.addEventListener('resize', () => {
         plotCards.forEach(card => {
-            if (card.plot) card.plot.setSize({width: card.chartEl.clientWidth || 600, height: 220});
+            if (card.plot) card.plot.resize();
             refreshPlotCard(card);
         });
     });
@@ -1992,7 +1980,7 @@ const plotStore = window.RealtimePlot.createStore();
             return;
         }
         createPlotCard(type, sensor);
-        
+
     });
 
     clearPlotCardsBtn.addEventListener('click', () => {
@@ -2055,7 +2043,8 @@ const plotStore = window.RealtimePlot.createStore();
 
     function buildPalette() {
         // data_type_t 列表
-        DATA_GROUPS.forEach((g, idx) => {
+        const anchorFields=['anchor_locked','delta_anchor_deg','mag_declination_deg','mag_north_align_deg'].map((key,i)=>({key,dims:1,name:['磁锚状态','磁锚旋转角','地磁偏角','真北旋转角'][i]}));
+        [...DATA_GROUPS,...anchorFields].forEach((g, idx) => {
             if (g.displayOnly) return;
             const it = document.createElement('div');
             it.className = 'item';
@@ -2103,7 +2092,7 @@ const plotStore = window.RealtimePlot.createStore();
         l.addEventListener('drop', e => {
             e.preventDefault();
             l.style.outline = 'none';
-            
+
             // 处理从调色板拖拽的新芯片
             if (e.dataTransfer.types.includes('application/x-my-palette-item')) {
                 try {
@@ -2118,7 +2107,7 @@ const plotStore = window.RealtimePlot.createStore();
                 try {
                     const data = JSON.parse(e.dataTransfer.getData('application/x-lane-reorder'));
                     const draggingChip = document.querySelector('.dragging');
-                    
+
                     if (draggingChip && data.laneIdx !== l.dataset.lane) {
                         // 跨轨道移动
                         const oldSensorId = draggingChip.dataset.sensorId;
@@ -2138,13 +2127,13 @@ const plotStore = window.RealtimePlot.createStore();
         const chip = document.createElement('div');
         chip.className = 'slot';
         chip.draggable = true;
-        
+
         // 存储数据用于拖拽
         chip.dataset.type = type;
         chip.dataset.sensorId = sensorId;
-        
+
         // chip 内显示 type + sensorSel + 删除
-        chip.innerHTML = `<div style="display:flex;gap:6px;align-items:center"><div style="font-family:var(--mono)">${type}</div></div>`;
+        const name=document.createElement('div');name.textContent=type;chip.appendChild(name);
         const right = document.createElement('div');
         right.style.display = 'flex';
         right.style.gap = '6px';
@@ -2162,12 +2151,12 @@ const plotStore = window.RealtimePlot.createStore();
             o.textContent = 'avg';
             sensorSel.appendChild(o);
             sensorSel.value = sensorId.toString();
-            
+
             // 更新数据集
             sensorSel.addEventListener('change', () => {
                 chip.dataset.sensorId = sensorSel.value;
             });
-            
+
             right.appendChild(sensorSel);
         }
 
@@ -2181,7 +2170,7 @@ const plotStore = window.RealtimePlot.createStore();
         });
         right.appendChild(del);
         chip.appendChild(right);
-        
+
         // 添加拖拽事件
         chip.addEventListener('dragstart', (e) => {
             chip.classList.add('dragging');
@@ -2192,11 +2181,11 @@ const plotStore = window.RealtimePlot.createStore();
                 laneIdx: laneIdx
             }));
         });
-        
+
         chip.addEventListener('dragend', () => {
             chip.classList.remove('dragging');
         });
-        
+
         chip.addEventListener('dragover', (e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
@@ -2205,22 +2194,22 @@ const plotStore = window.RealtimePlot.createStore();
                 chip.classList.add('drag-over');
             }
         });
-        
+
         chip.addEventListener('dragleave', () => {
             chip.classList.remove('drag-over');
         });
-        
+
         chip.addEventListener('drop', (e) => {
             e.preventDefault();
             chip.classList.remove('drag-over');
-            
+
             // 处理轨道内拖拽重排
             if (e.dataTransfer.types.includes('application/x-lane-reorder')) {
                 e.stopPropagation(); // 阻止事件冒泡到轨道
                 try {
                     const data = JSON.parse(e.dataTransfer.getData('application/x-lane-reorder'));
                     const draggingChip = document.querySelector('.dragging');
-                    
+
                     if (draggingChip && draggingChip !== chip) {
                         // 如果是跨轨道拖拽
                         if (data.laneIdx !== laneIdx) {
@@ -2228,7 +2217,7 @@ const plotStore = window.RealtimePlot.createStore();
                             const oldSensorId = draggingChip.dataset.sensorId;
                             const oldType = draggingChip.dataset.type;
                             draggingChip.remove();
-                            
+
                             // 在目标位置之前插入
                             const tempChip = chip;
                             addChipToLane(laneIdx, oldType, oldSensorId);
@@ -2239,7 +2228,7 @@ const plotStore = window.RealtimePlot.createStore();
                             const allChips = Array.from(lane.children);
                             const dragIndex = allChips.indexOf(draggingChip);
                             const dropIndex = allChips.indexOf(chip);
-                            
+
                             if (dragIndex < dropIndex) {
                                 lane.insertBefore(draggingChip, chip.nextSibling);
                             } else {
@@ -2252,7 +2241,7 @@ const plotStore = window.RealtimePlot.createStore();
                 }
             }
         });
-        
+
         lane.appendChild(chip);
     }
 
@@ -2281,11 +2270,11 @@ const plotStore = window.RealtimePlot.createStore();
             // 用户可以排除 TIMESTAMP，但固件要求以 TIMESTAMP 开头，我们这里自动补 timestamp
             // arr.push({code: 'TIMESTAMP', sensor: 0});
             items.forEach(ch => {
-                const type = ch.querySelector('div').textContent.trim();
+                const type = ch.dataset.type;
                 const sel = ch.querySelector('select');
                 if (sel === null) {
                     console.log("null");
-                    arr.push({code: type, sensor: 1});
+                    arr.push({code: type, sensor: 0});
                 } else {
                     const sensor = parseInt(ch.querySelector('select').value);
                     console.log(sensor);
@@ -2312,7 +2301,7 @@ const plotStore = window.RealtimePlot.createStore();
         modeSelects.forEach(id => {
             obj[id] = parseInt(getSelectValue(document.getElementById(id)))
         });
-        if (modeSelects.some(id => !Number.isInteger(obj[id]))) {
+        if (!document.getElementById('connectionView').classList.contains('hidden') && modeSelects.some(id => !Number.isInteger(obj[id]))) {
             showNotification('请先读取设备设置并选择传输模式', 'error');
             return;
         }
@@ -2329,6 +2318,15 @@ const plotStore = window.RealtimePlot.createStore();
             const selectedFreq = parseInt(getSelectValue(document.getElementById(id)));
             obj[id] = Number.isFinite(selectedFreq) ? Math.min(selectedFreq, refreshHz) : refreshHz;
         });
+        const network = !document.getElementById('connectionView').classList.contains('hidden');
+        for(const key of Object.keys(obj)){
+            if(network !== [...modeSelects,...freqSelects].includes(key))delete obj[key];
+        }
+        const decl=document.getElementById('magDecl');
+        if(!network && deviceFamily==='all_sensors' && decl.value!==''){
+            if(!decl.checkValidity()||!Number.isFinite(decl.valueAsNumber)){showNotification('请检查地磁偏角','error');return}
+            obj.mag_declination_deg=decl.valueAsNumber;
+        }
         if (!sendCommand({cmd: 'set_transmit_settings', settings: obj})) return;
         console.log(JSON.stringify({cmd: 'set_transmit_settings', settings: obj}));
         clearTimeout(transmitCheckTimer);
