@@ -20,10 +20,10 @@ export function mercator(p){
 export function offset(p,origin){
  return {x:(p.lon-origin.lon)*R*rad*cos(origin.lat*rad),y:(p.lat-origin.lat)*R*rad};
 }
-function geographic(p,o){
+export function geographic(p,o){
  return {lat:o.lat+p.y/(R*rad),lon:o.lon+p.x/(R*rad*Math.max(1e-6,cos(o.lat*rad)))};
 }
-function rotate({x,y},degrees){
+export function rotate({x,y},degrees){
  const c=cos(rad*degrees),s=sin(rad*degrees);
  return {x:x*c-y*s,y:x*s+y*c};
 }
@@ -32,7 +32,7 @@ export const locationOf=f=>f.rtk.valid?f.rtk:f.gp21.valid?f.gp21:null;
 export const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 function line(){
- return {points:[],meters:0,gap:true,speed:null};
+ return {points:[],meters:0,gap:true,speed:null,nextIndex:0,revision:0};
 }
 export function startTrack(frame,source,includeBatch=false){
  if(!['rtk','gp21','local'].includes(source))throw Error('未知起点类型');
@@ -53,7 +53,7 @@ function add(l,p,time,origin){
  const d=gap?0:distance(last,p);
  l.meters+=d;
  l.speed=!gap&&time>last.time?d*1000/(time-last.time):null;
- l.points.push({...p,z,time,gap,meters:l.meters,speed:l.speed,geo:origin?mercator(geographic(p,origin)):null});
+ l.points.push({...p,index:l.nextIndex++,z,time,gap,meters:l.meters,speed:l.speed,geo:origin?mercator(geographic(p,origin)):null});
  l.gap=false;
  // 仅限制实时绘制缓存，里程累计和串口原始录制独立。
  if(l.points.length>60000){l.points.splice(0,5000);l.points[0].gap=true}
@@ -74,6 +74,7 @@ export function appendFrame(t,f){
     t.base=raw;t.imu.baseZ=undefined;t.segment=(t.segment||0)+1;t.imu.gap=true;
    }
    if(angle!==t.angle&&imu.locked){
+    t.imu.revision++;
     for(let i=t.imu.points.length-1;i>=0;i--){
      const p=t.imu.points[i];
      if(p.segment!==t.segment)break;

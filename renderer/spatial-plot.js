@@ -29,7 +29,51 @@ export function extent(lines){
 export function metricPlot(canvas,request,seek,manual){
  let az=28,el=24,scale=1,pan=[0,0],lock=null,grab,hover,selected,viewport,cache=[];
  const tip=document.createElement('div');tip.className='spaceTip';tip.hidden=true;canvas.after(tip);
- function reset(){scale=1;pan=[0,0];lock=null;tip.hidden=true;hover=null;request()}
+ const views=new Map();
+ let range,nav=false;
+ function reset(clear=true){
+  if(clear)views.clear();
+  scale=1;pan=[0,0];lock=null;az=28;el=nav?35:24;tip.hidden=true;hover=null;request();
+ }
+ // 每个投影按点号分块复用米制路径。平移、缩放只改画布变换。
+ const paths=new WeakMap();
+ function projectPaths(line,u,v){
+  const pts=line.points,parts=[];
+  const key=[...u,...v,line.revision].join(',');
+  for(let i=0;i<pts.length;){
+   const first=pts[i],stop=min(pts.length,i+512-(first.index??i)%512);
+   const prior=i?pts[i-1]:null;
+   let part=paths.get(first);
+   if(!part||part.key!==key||part.prior!==prior||part.count>stop-i||part.tail!==pts[i+part.count-1]){
+    part={key,prior,count:0,path:new Path2D(),ground:new Path2D()};
+    paths.set(first,part);
+   }
+   for(let j=i+part.count;j<stop;j++){
+    const p=pts[j];
+    if(j===i&&prior&&!p.gap){
+     const x=prior.x*u[0]+prior.y*u[1],y=prior.x*v[0]+prior.y*v[1];
+     part.path.moveTo(x,y+(prior.z??0)*v[2]);part.ground.moveTo(x,y);
+    }
+    const x=p.x*u[0]+p.y*u[1],y=p.x*v[0]+p.y*v[1];
+    const op=!j||p.gap?'moveTo':'lineTo';
+    part.path[op](x,y+(p.z??0)*v[2]);part.ground[op](x,y);
+   }
+   part.count=stop-i;part.tail=pts[stop-1];parts.push(part);i=stop;
+  }
+  return parts;
+ }
+ function nearest(e){
+  let best=121,hit=null;
+  for(const {l,world} of cache){
+   for(const p of l.points){
+    const [x,y]=world(p),d=(e.offsetX-x)**2+(e.offsetY-y)**2;
+    if(d<best){best=d;hit={x,y,p,l}}
+   }
+  }
+  return hit;
+ }
+ function pointTime(p){return p.rx??p.time??p.t}
+
  function zoom(k,x=canvas.clientWidth/2,y=canvas.clientHeight/2){
   const next=clamp(scale*k,.12,150);
   pan=pan.map((v,i)=>v*next/scale+((i?y:x)-(i?canvas.clientHeight:canvas.clientWidth)/2)*(1-next/scale));
@@ -37,7 +81,7 @@ export function metricPlot(canvas,request,seek,manual){
  }
  canvas.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015),e.offsetX,e.offsetY)};
  canvas.oncontextmenu=e=>e.preventDefault();
- canvas.ondblclick=reset;
+ canvas.ondblclick=()=>reset();
  canvas.onpointerdown=e=>{
   canvas.setPointerCapture(e.pointerId);grab={x:e.clientX,y:e.clientY,pan,az,el,rotate:selected==='3d'&&!e.shiftKey&&e.button===0};
   tip.hidden=true;
@@ -49,33 +93,52 @@ export function metricPlot(canvas,request,seek,manual){
    else {pan=[grab.pan[0]+dx,grab.pan[1]+dy];lock=viewport;manual()}
    request();return;
   }
-  let best=11;hover=null;
-  for(const item of cache){
-   const d=hypot(e.offsetX-item.x,e.offsetY-item.y);
-   if(d<best){best=d;hover=item}
-  }
+  const hit=nearest(e);
+  if(hover?.p!==hit?.p)request();
+  hover=hit;
   tip.hidden=!hover;
   if(hover){
    const {p,l}=hover;
-   tip.textContent=l.name+'　X '+(p.x+(l.ox||0)).toFixed(2)+'　Y '+(p.y+(l.oy||0)).toFixed(2)+'　Z '+(p.z?.toFixed(2)??'—')+' m';
+   const ms=pointTime(p)+(l.delay&&p.display!=null?Math.max(0,p.display+l.delay-p.rx):0);
+   const sec=Math.max(0,Math.floor((ms-(range?.[0]??ms))/1000));
+   const clock=range?[Math.floor(sec/60),sec%60].map(n=>String(n).padStart(2,'0')).join(':'):new Date(ms).toLocaleTimeString();
+   tip.textContent=clock+' · '+l.name+'\nX '+(p.x+(l.ox||0)).toFixed(2)+'　Y '+(p.y+(l.oy||0)).toFixed(2)+'　Z '+(p.z?.toFixed(2)??'—')+' m';
    tip.style.left=clamp(e.offsetX+10,4,canvas.clientWidth-tip.offsetWidth-5)+'px';tip.style.top=max(5,e.offsetY-46)+'px';
   }
  };
- canvas.onpointerup=e=>{if(hover&&grab&&hypot(e.clientX-grab.x,e.clientY-grab.y)<4)seek(hover.p.rx??hover.p.time??hover.p.t);grab=null};
+ canvas.onpointerup=e=>{
+  if(grab&&e.button===0&&hypot(e.clientX-grab.x,e.clientY-grab.y)<4){
+   const hit=nearest(e);
+   if(hit&&range){
+    const {p,l}=hit;
+    seek(p.display!=null?max(p.rx,p.display+(l.delay||0)):pointTime(p),l.id);
+   }
+  }
+  grab=null;
+ };
  canvas.onlostpointercapture=()=>grab=null;
- canvas.onpointerleave=()=>{hover=null;tip.hidden=true};
- function draw(lines,{mode,grid,projection,follow}){
-  selected=mode;cache=[];
+ canvas.onpointerleave=()=>{hover=null;tip.hidden=true;request()};
+ function draw(lines,settings){
+  const {mode,grid,projection,follow}=settings;
+  nav=settings.nav;range=settings.range;
+  if(selected!==mode){
+   if(selected)views.set(selected,{scale,pan,lock,az,el});
+   const saved=views.get(mode);
+   if(saved)({scale,pan,lock,az,el}=saved);
+   else reset(false);
+   selected=mode;hover=null;tip.hidden=true;
+  }
+  cache=[];
   const ctx=surface(canvas);if(!ctx)return;
   const {w,h,g}=ctx;
-  const three=mode==='3d',a=(three?az:mode==='yz'?90:0)*rad,b=(three?el:mode==='xy'?90:0)*rad;
+  const three=mode==='3d',a=(three?az:mode==='yz'?-90:0)*rad,b=(three?el:mode==='xy'?90:0)*rad;
   const u=[cos(a),sin(a),0],v=[sin(a)*sin(b),-cos(a)*sin(b),-cos(b)];
-  const box=lock||extent(lines);viewport=box;
+  const box=lock||settings.bounds||extent(lines.map(l=>l.profile&&!nav?{...l,points:l.profile}:l));viewport=box;
   const {lo,hi}=box,mid=hi.map((n,i)=>(n+lo[i])/2);
   const span=axis=>axis.reduce((s,n,i)=>s+abs(n)*(hi[i]-lo[i]),0);
   const ppm=max(.000001,min(max(40,w-152)/max(.25,span(u)),max(40,h-101)/max(.25,span(v))))*scale;
-  if(follow&&lines.length===1&&scale>1){
-   const p=lines[0].points.at(-1);
+  if(follow&&lines.length){
+   const p=(lines.find(l=>l.primary)||lines[0]).points.at(-1);
    mid[0]=p.x;mid[1]=p.y;mid[2]=p.z??0;
   }
   function proj(x,y,z){
@@ -120,52 +183,81 @@ export function metricPlot(canvas,request,seek,manual){
     for(let k=Math.ceil(-base[i]/px);k<((i?h:w)-base[i])/px;k++){
      const pos=base[i]+k*px;
      line(i?[0,pos]:[pos,0],i?[w,pos]:[pos,h],k?minor:axis);
-     text(label(k*step*(i?-1:1)),i?[27,pos-7]:[pos,h-40]);
+     if(pos>(i?80:48)&&pos<(i?h-55:w-50))text(label(k*step*(i||mode==='yz'?-1:1)),i?[27,pos-7]:[pos,h-40]);
     }
    }
-   text((mode==='xy'||el>=87&&three?'Y':'Z')+' (m)',[28,16]);text((mode==='yz'||three&&az===90?'Y':'X')+' (m)',[w-35,h-40]);
+   text((mode==='xy'||el>=87&&three?'Y':'Z')+' (m)',[28,57]);text((mode==='yz'||three&&az===90?'Y':'X')+' (m)',[w-35,h-40]);
   }
   g.lineCap=g.lineJoin='round';
   for(const l of lines){
    const pts=l.points,c=l.color;
+   g.globalAlpha=l.primary?1:.74;
    const world=(p,z)=>proj(p.x+(l.ox||0),p.y+(l.oy||0),z??p.z??0);
-   if(projection&&three){
-    g.beginPath();
-    for(const p of pts){const q=world(p,0);if(p.gap)g.moveTo(...q);else g.lineTo(...q)}
-    g.setLineDash([4,4]);g.lineWidth=1;g.strokeStyle=axis;g.stroke();g.setLineDash([]);
-    line(world(pts.at(-1),0),world(pts.at(-1)),c,1,[3,4]);
+   const parts=projectPaths(l,u,v),offset=proj(l.ox||0,l.oy||0,0);
+   const shadow=projection&&three&&(!nav||l.primary);
+   cache.push({l,world});
+   g.save();g.translate(...offset);g.scale(ppm,ppm);
+   if(shadow){
+    g.setLineDash([4/ppm,4/ppm]);g.lineWidth=1/ppm;g.strokeStyle=axis;
+    for(const part of parts)g.stroke(part.ground);
+    g.setLineDash([]);
    }
-   g.beginPath();
-   for(const p of pts){
-    const [x,y]=world(p);if(p.gap)g.moveTo(x,y);else g.lineTo(x,y);
-    cache.push({x,y,p,l});
+   if(l.key==='gp21')g.setLineDash([6/ppm,4/ppm]);
+   g.lineWidth=5/ppm;g.strokeStyle=paper;
+   for(const part of parts)g.stroke(part.path);
+   g.lineWidth=(l.primary?2.9:2.2)/ppm;g.strokeStyle=c;
+   for(const part of parts)g.stroke(part.path);
+   g.restore();
+   if(shadow){
+    const foot=world(pts.at(-1),0);
+    line(foot,world(pts.at(-1)),c,1,[3,4]);
+    if(abs(pts.at(-1).z)>.1)circle(foot,3,paper,c);
    }
-   g.lineWidth=5;g.strokeStyle=paper;g.stroke();g.lineWidth=2.7;g.strokeStyle=c;g.stroke();
-   const tip=world(pts.at(-1));circle(world(pts[0]),4,paper,c);circle(tip,5.5,l.stale?axis:c);
+   const tip=world(pts.at(-1)),start=world(pts[0]);
+   if(l.primary){
+    circle(start,5,paper,c);
+    if(hypot(start[0]-tip[0],start[1]-tip[1])>32)text('起点',start,-20,-14);
+    circle(tip,11,c+'24',c+'00');
+   }
+   circle(tip,l.primary?6:4,l.stale?axis:c);
+   g.globalAlpha=1;
    if(l.tag)text(l.tag,tip,0,-17);
    // 用投影后的行进方向标注长线段，跳过断开的区间。
    let length=0;
    for(let i=1;i<pts.length;i++){
     if(pts[i].gap){length=0;continue}
-    const a=world(pts[i-1]),b=world(pts[i]);
-    const dx=b[0]-a[0],dy=b[1]-a[1];
-    length+=hypot(dx,dy);
-    if(length<104||hypot(b[0]-tip[0],b[1]-tip[1])<20)continue;
-    length=0;g.save();g.translate(...b);g.rotate(Math.atan2(dy,dx));
+    const dx=pts[i].x-pts[i-1].x,dy=pts[i].y-pts[i-1].y,dz=(pts[i].z??0)-(pts[i-1].z??0);
+    length+=ppm*hypot(dx*u[0]+dy*u[1],dx*v[0]+dy*v[1]+dz*v[2]);
+    if(length<104)continue;
+    const b=world(pts[i]);
+    if(hypot(b[0]-tip[0],b[1]-tip[1])<20)continue;
+    let before=i-1,after=i;
+    while(before>0&&!pts[before].gap&&i-before<6&&hypot(...world(pts[before]).map((v,j)=>v-b[j]))<12)before--;
+    while(after+1<pts.length&&!pts[after+1].gap&&after-i<6&&hypot(...world(pts[after]).map((v,j)=>v-b[j]))<12)after++;
+    const left=world(pts[before]),right=world(pts[after]);
+    if(hypot(right[1]-left[1],right[0]-left[0])<4)continue;
+    length=0;g.save();g.translate(...b);g.rotate(Math.atan2(right[1]-left[1],right[0]-left[0]));
     g.beginPath();g.moveTo(5,0);g.lineTo(-4,4);g.lineTo(-2,0);g.lineTo(-4,-4);g.closePath();g.fillStyle=c;g.fill();g.restore();
    }
+  }
+  if(hover){
+   const hit=cache.find(item=>item.l.points.includes(hover.p));
+   if(hit)circle(hit.world(hover.p),5,paper,sub);
+   else {hover=null;tip.hidden=true}
   }
   if(three){
    const pivot=[w-61,54];
    ['#3478f6','#12a786','#e89132'].forEach((c,i)=>{
     if(hypot(u[i],v[i])<.1)return;
     line(pivot,[pivot[0]+24*u[i],pivot[1]+24*v[i]],c,2);
+    circle([pivot[0]+24*u[i],pivot[1]+24*v[i]],3,c,c);
     text('XYZ'[i],pivot,35*u[i],35*v[i],c);
    });
   }
   const m=nice(50/ppm);
+  for(const x of [w-21-m*ppm,w-21])line([x,h-21],[x,h-16],sub);
   line([w-21-m*ppm,h-16],[w-21,h-16],sub,1.5);text(label(m)+' m',[w-21-m*ppm/2,h-29]);
   if(!lines.length)text('等待轨迹数据',[w/2,h/2]);
  }
- return {draw,reset,zoom,preset(i){[az,el]=[[45,35.264],[0,90],[0,0],[90,0]][i];reset()}};
+ return {draw,reset,zoom,preset(i){reset(false);[az,el]=[[45,35.264],[0,90],[0,0],[90,0]][i]}};
 }

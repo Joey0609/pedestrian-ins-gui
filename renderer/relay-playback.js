@@ -1,4 +1,4 @@
-import {appendFrame,startTrack,sources} from './relay-track.js';
+import {appendFrame,startTrack,sources,offset,rotate,geographic,mercator} from './relay-track.js';
 
 export function clock(ms){
  const sec=Math.floor(ms/1000);
@@ -17,31 +17,71 @@ export class Timeline{
   this.index=0;this.time=0;
   this.seek(0);
  }
- // 仅预取高程概览。平面位置、方向、在线状态仍严格由 seek 逐帧推进。
+ // 概览仅保留包围盒和抽稀后的高度，不提前向实时轨迹添加点或应用未来锚定。
+ bounds(target,layers,onMap){
+  this.profile('');
+  const metric={lo:[Infinity,Infinity,Infinity],hi:[-Infinity,-Infinity,-Infinity]};
+  const geo=[Infinity,Infinity,-Infinity,-Infinity,0];
+  for(const box of this.boxes.values()){
+   if(target&&box.rac!==target||!layers.has(box.key)||onMap&&!box.origin||!isFinite(box.lo[0]))continue;
+   for(let i=0;i<3;i++){
+    metric.lo[i]=Math.min(metric.lo[i],box.lo[i]);
+    metric.hi[i]=Math.max(metric.hi[i],box.hi[i]);
+   }
+   if(!box.origin)continue;
+   for(const [x,y] of [box.lo,box.hi]){
+    const p=mercator(geographic({x,y},box.origin));
+    geo[0]=Math.min(geo[0],p.x);geo[1]=Math.min(geo[1],p.y);
+    geo[2]=Math.max(geo[2],p.x);geo[3]=Math.max(geo[3],p.y);
+   }
+   geo[4]=Math.max(geo[4],-box.lo[2],box.hi[2]);
+  }
+  for(let i=0;i<3;i++){
+   const pad=Math.max(i===2?.15:1,(metric.hi[i]-metric.lo[i])*.07);
+   metric.lo[i]-=pad;metric.hi[i]+=pad;
+  }
+  return {metric:isFinite(metric.lo[0])?metric:null,geo:isFinite(geo[0])?geo:null};
+ }
  profile(id){
   if(!this.profiles){
-   this.profiles=new Map();
+   this.profiles=new Map();this.boxes=new Map();
    const states=new Map(),step=Math.max(1,this.end/1800);
    for(const {frame:f,at,port,initial,source} of this.rows){
     const rac=port+'/'+f.rac;
-    if(!states.has(rac))states.set(rac,{local:(source||(f.rtk.fixed?'rtk':f.gp21.valid?'gp21':'local'))==='local'});
+    if(!states.has(rac)){
+     const src=source||(f.rtk.fixed?'rtk':f.gp21.valid?'gp21':'local');
+     states.set(rac,{local:src==='local',origin:f[src]});
+    }
     const state=states.get(rac);
     for(const k of sources){
      const key=rac+'/'+k,p=f[k];
-     if(!state[k]){state[k]={points:[],gap:true};this.profiles.set(key,state[k].points)}
+     if(!state[k]){
+      state[k]={points:[],gap:true,rac,key:k,origin:state.origin,lo:[Infinity,Infinity,0],hi:[-Infinity,-Infinity,0]};
+      this.profiles.set(key,state[k].points);this.boxes.set(key,state[k]);
+     }
      const s=state[k];
      if(state.seq!=null&&((f.seq-state.seq)&65535)!==1)s.gap=true;
      if(k==='imu'){
       if(!p.valid){s.gap=true;continue}
       if(f.hold)continue;
-      if(!p.locked&&s.locked){s.base=undefined;s.gap=true}
+      if(!p.locked&&s.locked){s.zero=null;s.base=undefined;s.gap=true}
       s.locked=p.locked;
      }else if(state.local||!(k==='rtk'?p.fixed:p.valid)){s.gap=true;continue}
      const batch=k==='imu'&&!initial?(f.points??[p]):[p];
      for(let i=0;i<batch.length;i++){
+      let xy;
+      if(k==='imu'){
+       const angle=p.locked?p.northDeg:0;
+       s.zero??=rotate(batch[i],-angle);
+       const base=rotate(s.zero,angle);
+       xy={x:batch[i].x-base.x,y:batch[i].y-base.y};
+      }else xy=offset(p,state.origin);
+      s.lo[0]=Math.min(s.lo[0],xy.x);s.lo[1]=Math.min(s.lo[1],xy.y);
+      s.hi[0]=Math.max(s.hi[0],xy.x);s.hi[1]=Math.max(s.hi[1],xy.y);
       const alt=k==='imu'?batch[i].z:p.alt;
       if(!Number.isFinite(alt)){s.gap=true;continue}
       s.base??=alt;
+      s.lo[2]=Math.min(s.lo[2],alt-s.base);s.hi[2]=Math.max(s.hi[2],alt-s.base);
       const sample=k==='imu'?at-(f.version===2?p.ageMs:0)-(batch.length-1-i)*100:at;
       const time=k==='imu'&&this.smooth?Math.max(at,1000+sample):at;
       const gap=s.gap||sample-s.last>3000;

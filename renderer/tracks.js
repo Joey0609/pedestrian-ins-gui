@@ -1,8 +1,9 @@
+import {displayScheduler} from './trajectory-stream.js';
 import {createSpaceView} from './space-view.js';
 import {icon} from './studio-icons.js';
 import { onThemeChange } from './theme.js';
 
-import { escapeHtml } from './utils.js';
+
 
 export function createTracks() {
 const hiddenUntil=new Map();
@@ -14,7 +15,7 @@ function displayed(ip){
  while(a<b){const m=(a+b)>>1;if(list[m].t<=cut)a=m+1;else b=m}
  return list.slice(a)
 }
-function scopeIds(){return targetIds().filter(ip=>tracks[ip]&&trackVisible[ip]!==false)}
+function scopeIds(){return (focused?[focused]:targetIds()).filter(ip=>tracks[ip]&&trackVisible[ip]!==false)}
 function labelClear(){
  const ids=scopeIds(),restore=ids.length&&ids.every(ip=>hiddenUntil.has(ip));
  const b=document.getElementById('clear-visible'),label=restore?'恢复轨迹':'清空轨迹';
@@ -26,9 +27,9 @@ const MAX_TRACK_POINTS = 12000; // Maximum points per track to prevent memory is
 const MIN_TRACK_POINT_DISTANCE = 0.03; // Only store new point if distance to previous point is greater than 3cm
 const ORIGIN_STORAGE_KEY = 'wj.track-origins';
 const CHIP_REFRESH_MS = 400;
-const PULSE_MS = 1500;
+
 const TRACK_SERIES_TOKENS = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
-const PAD = {left:32,right:12,top:12,bottom:28};
+
 
 // ---------------------------------------------------------------------------
 // Colours come from the theme tokens; Canvas 2D cannot resolve var(), so they
@@ -85,25 +86,6 @@ function cssColorToHex(value) {
   return text;
 }
 
-function withAlpha(color, alpha) {
-  const text = String(color || '').trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
-  if (hex) {
-    let h = hex[1];
-    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
-  }
-  const rgb = /^rgba?\(([^)]+)\)$/i.exec(text);
-  if (rgb) {
-    const parts = rgb[1].split(/[\s,/]+/).filter(Boolean).slice(0, 3).join(',');
-    return `rgba(${parts},${alpha})`;
-  }
-  return text;
-}
-
 let palette = readCanvasPalette();
 let tracks = {}, trackColors = {}, trackVisible = {}, trackOrigin = {};
 let getDeviceName = (ip) => ip;
@@ -112,15 +94,13 @@ let usedColors = new Set();
 let themeSubscription = null;
 
 // view state
-let trackOffsetX = 0, trackOffsetY = 0, trackScale = 60, baseScale = 60;
-let cssW = 0, cssH = 0, dpr = 1;
-let hoverPoint = null;
+let focused="";
 let selectedIp = null;
 let hoverIp = null;
 let windowSec = 0;
 let replay = { active: false, paused: false, startedAt: 0, elapsed: 0, t0: 0, t1: 0, duration: 1 };
 let lastChipRefresh = 0;
-let rafId = 0;
+
 
 // shared handle so helpers defined outside initialize() can reach the canvas API
 const apiRefs = { fitToWindow: null, refreshChips: null, scheduleDraw: null, setSelected: null };
@@ -202,49 +182,16 @@ function subscribeToThemeChanges() {
 // ---------------------------------------------------------------------------
 // Geometry helpers
 // ---------------------------------------------------------------------------
-function niceStep(pxPerUnit, targetPx = 90) {
-  const raw = targetPx / Math.max(1e-9, pxPerUnit);
-  const pow10 = Math.pow(10, Math.floor(Math.log10(raw)));
-  const cand = [1, 2, 5].map((m) => m * pow10);
-  let best = cand[0];
-  let bestDiff = Math.abs(cand[0] - raw);
-  for (let i = 1; i < cand.length; i++) {
-    const diff = Math.abs(cand[i] - raw);
-    if (diff < bestDiff) { best = cand[i]; bestDiff = diff; }
-  }
-  return best;
-}
-
-function formatAxisValue(v, step) {
-  if (Math.abs(v) < 1e-9) return '0';
-  if (step >= 1) return String(Math.round(v * 10) / 10).replace(/\.0$/, '');
-  if (step >= 0.1) return v.toFixed(1);
-  return v.toFixed(2);
-}
-
-function plotBox() {
-  return { x: PAD.left, y: PAD.top, w: Math.max(1, cssW - PAD.left - PAD.right), h: Math.max(1, cssH - PAD.top - PAD.bottom) };
-}
-
-function worldToScreen(x, y, origin) {
-  const box = plotBox();
-  const cx = box.x + box.w / 2 + trackOffsetX;
-  const cy = box.y + box.h / 2 + trackOffsetY;
-  return {
-    x: cx + (x + (origin ? origin.x : 0)) * trackScale,
-    y: cy - (y + (origin ? origin.y : 0)) * trackScale,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Canvas
-// ---------------------------------------------------------------------------
 function initialize() {
-  const canvas = document.getElementById('track-canvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const target=document.getElementById('track-target');
+  target.onchange=()=>{
+    focused=target.value;
+    if(focused)trackVisible[focused]=true;
+    replay.active=false;setReplayButton(false);refreshChips();spatial.reset();
+  };
   const page = document.getElementById('page-device-track');
 
+  const scheduleDraw=displayScheduler(frame,60);
   const spatial=createSpaceView(page,scheduleDraw,t=>{
     const [a,b]=range();
     if(b>a){seek.value=1000*(t-a)/(b-a);seek.oninput()}
@@ -262,91 +209,6 @@ function initialize() {
     replay.duration=Math.max(1,(replay.t1-replay.t0)/Number(speed.value));
     replay.elapsed=k*replay.duration;replay.startedAt=performance.now()-replay.elapsed;scheduleDraw();
   };
-  function resizeCanvas() {
-    const w = Math.max(1, Math.round(canvas.clientWidth));
-    const h = Math.max(1, Math.round(canvas.clientHeight));
-    const ratio = window.devicePixelRatio || 1;
-    if (w === cssW && h === cssH && ratio === dpr) return;
-    cssW = w; cssH = h; dpr = ratio;
-    canvas.width = Math.round(w * ratio);
-    canvas.height = Math.round(h * ratio);
-  }
-
-  // A quiet map surface with a metric grid anchored to world coordinates.
-  function drawBackground() {
-    const dark=document.documentElement.dataset.theme==='dark';
-    palette.background=palette.tint=dark?'#1b2432':'#ffffff';
-    palette.gridMinor=dark?'#253144':'#f1f5fa';
-    palette.gridMajor=dark?'#344359':'#dee7f1';
-    palette.text=palette.muted=dark?'#a2b3ca':'#61738f';
-    const wash = ctx.createLinearGradient(0, 0, cssW, cssH);
-    wash.addColorStop(0, palette.background);
-    wash.addColorStop(1, palette.tint);
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, cssW, cssH);
-  }
-
-  function drawMetricGrid() {
-    // Use the same metres-to-pixels scale as the tracks and the scale bar.
-    const box = plotBox();
-    const cx = box.x + box.w / 2 + trackOffsetX;
-    const cy = box.y + box.h / 2 + trackOffsetY;
-    const major = niceStep(trackScale);
-    const minor = major / 2;
-
-    // A 1 CSS px line at dpr 1.5 lands on a half device pixel and gets antialiased
-    // over two device pixels, losing half its contrast. Snap to the device pixel
-    // grid and stroke exactly one device pixel instead.
-    const snap = (v) => Math.round(v * dpr) / dpr + 0.5 / dpr;
-
-    function lineSet(spacing) {
-      const px = spacing * trackScale;
-      const xs = [];
-      const ys = [];
-      if (px < 28) return { xs, ys, px };
-      for (let k = Math.ceil(-cx / px); k <= Math.floor((cssW - cx) / px); k++) {
-        xs.push({ pos: snap(cx + k * px), value: k * spacing });
-      }
-      for (let k = Math.ceil((cy - cssH) / px); k <= Math.floor(cy / px); k++) {
-        ys.push({ pos: snap(cy - k * px), value: k * spacing });
-      }
-      return { xs, ys, px };
-    }
-
-    function strokeLines(set, color) {
-      ctx.beginPath();
-      for (const { pos } of set.xs) { ctx.moveTo(pos, 0); ctx.lineTo(pos, cssH); }
-      for (const { pos } of set.ys) { ctx.moveTo(0, pos); ctx.lineTo(cssW, pos); }
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1 / dpr;
-      ctx.stroke();
-    }
-
-    const minorSet = lineSet(minor);
-    const majorSet = lineSet(major);
-    strokeLines(minorSet, palette.gridMinor);
-    strokeLines(majorSet, palette.gridMajor);
-
-    // metre labels on the major lines, kept in the margins so the surface stays clean
-    if (majorSet.px >= 64) {
-      ctx.fillStyle = withAlpha(palette.text, 0.62);
-      ctx.font = '10px ui-sans-serif, system-ui, "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      for (const { pos, value } of majorSet.xs) {
-        if (Math.abs(value) < major / 100) continue;
-        ctx.fillText(formatAxisValue(value, major), Math.min(cssW - 14, Math.max(14, pos)), cssH - 10);
-      }
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      for (const { pos, value } of majorSet.ys) {
-        if (Math.abs(value) < major / 100) continue;
-        if (pos > cssH - 30) continue; // keep clear of the bottom HUD
-        ctx.fillText(formatAxisValue(value, major), 8, pos);
-      }
-    }
-  }
-
   function visiblePoints(ip, cutoffT) {
     const all = displayed(ip);
     if (!all || !all.length) return null;
@@ -366,122 +228,10 @@ function initialize() {
     return start ? all.slice(start) : all;
   }
 
-  function drawTrack(ip, pts, alpha) {
-    if (!pts || !pts.length) return;
-    const origin = getOrigin(ip);
-    const color = trackColors[ip] || palette.series[0];
-    const box = plotBox();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(box.x, box.y, box.w, box.h);
-    ctx.clip();
-    ctx.globalAlpha = alpha;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-
-    // decimate to ~1px steps so long tracks stay cheap
-    const screen = [];
-    let lastX = Infinity, lastY = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const p = worldToScreen(pts[i].x, pts[i].y, origin);
-      if (screen.length && i !== pts.length - 1
-        && Math.abs(p.x - lastX) < 0.75 && Math.abs(p.y - lastY) < 0.75) continue;
-      screen.push(p);
-      lastX = p.x; lastY = p.y;
-    }
-    if (!screen.length) { ctx.restore(); return; }
-
-    ctx.beginPath();
-    for (let i = 0; i < screen.length; i++) {
-      if (i === 0) ctx.moveTo(screen[i].x, screen[i].y);
-      else ctx.lineTo(screen[i].x, screen[i].y);
-    }
-    // casing, then core — no fading on the trail
-    ctx.strokeStyle = withAlpha(palette.background, 0.85);
-    ctx.lineWidth = 7;
-    ctx.stroke();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // start marker: solid dot + ring + label
-    const start = screen[0];
-    ctx.beginPath();
-    ctx.arc(start.x, start.y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = palette.background;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(start.x, start.y, 8, 0, Math.PI * 2);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-    ctx.fillStyle = withAlpha(palette.text, 0.9);
-    ctx.font = '10px ui-sans-serif, system-ui, "Segoe UI", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('起点', start.x + 11, start.y - 12);
-
-    // current marker: heading arrow + pulsing ring
-    const head = pts[pts.length - 1];
-    const last = screen[screen.length - 1];
-    const phase = (performance.now() % PULSE_MS) / PULSE_MS;
-    ctx.beginPath();
-    ctx.arc(last.x, last.y, 6 + phase * 4, 0, Math.PI * 2);
-    ctx.strokeStyle = withAlpha(color, 0.5 * (1 - phase));
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-
-    if (isFinite(head.yaw)) {
-      const prior=pts[Math.max(0,pts.length-5)];
-      const angle=prior&&pts.length>1?Math.atan2(prior.y-head.y,head.x-prior.x):-head.yaw*Math.PI/180;
-      const len = 15;
-      const tipX = last.x + Math.cos(angle) * len;
-      const tipY = last.y + Math.sin(angle) * len;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(last.x, last.y);
-      ctx.lineTo(tipX, tipY);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX - Math.cos(angle - 0.45) * 5, tipY - Math.sin(angle - 0.45) * 5);
-      ctx.lineTo(tipX - Math.cos(angle + 0.45) * 5, tipY - Math.sin(angle + 0.45) * 5);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawCrosshair() {
-    if (!hoverPoint) return;
-    const box = plotBox();
-    const { sx, sy } = hoverPoint;
-    ctx.strokeStyle = withAlpha(palette.text, 0.25);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(box.x, Math.round(sy) + 0.5);
-    ctx.lineTo(box.x + box.w, Math.round(sy) + 0.5);
-    ctx.moveTo(Math.round(sx) + 0.5, box.y);
-    ctx.lineTo(Math.round(sx) + 0.5, box.y + box.h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = trackColors[hoverPoint.ip] || palette.series[0];
-    ctx.fill();
-  }
-
   const seek=document.getElementById('track-seek');
   const formatTime=ms=>[Math.floor(ms/60000),Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':');
   function range(){
-    const nonempty=Object.keys(tracks).filter(ip=>trackVisible[ip]!==false).map(displayed).filter(t=>t.length);
+    const nonempty=Object.keys(tracks).filter(ip=>(!focused||focused===ip)&&trackVisible[ip]!==false).map(displayed).filter(t=>t.length);
     if(!nonempty.length)return [0,0];
     return [Math.min(...nonempty.map(t=>t[0].t)),Math.max(...nonempty.map(t=>t.at(-1).t))]
   }
@@ -506,10 +256,6 @@ function initialize() {
   }
 
   function render() {
-    resizeCanvas();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-
     const cutoff = replayCutoff();
     const [t0,t1]=replay.active?[replay.t0,replay.t1]:range();
     seek.value=cutoff==null||t0===t1?1000:1000*(cutoff-t0)/(t1-t0);
@@ -522,37 +268,12 @@ function initialize() {
     });
     const series=[];
     for(const ip of order){
-      if(trackVisible[ip]===false)continue;
+      if(trackVisible[ip]===false||focused&&focused!==ip)continue;
       const points=visiblePoints(ip,cutoff);if(!points?.length)continue;
       const origin=getOrigin(ip);
-      series.push({id:ip,name:getDeviceName(ip),color:trackColors[ip]||palette.series[0],points,profile:displayed(ip),ox:origin.x,oy:origin.y});
+      series.push({id:ip,revision:alignment.get(ip),primary:ip===(hoverIp||selectedIp),name:getDeviceName(ip),color:trackColors[ip]||palette.series[0],points,profile:displayed(ip),ox:origin.x,oy:origin.y});
     }
-    if(!spatial.draw(series,false,[t0,t1,cutoff??t1]))return;
-    drawBackground();
-    if(spatial.grid())drawMetricGrid();
-    order.forEach((ip) => {
-      if (trackVisible[ip] === false) return;
-      const pts = visiblePoints(ip, cutoff);
-      if (!pts) return;
-      const dimmed = selectedIp && ip !== selectedIp;
-      drawTrack(ip, pts, dimmed ? 0.35 : 1);
-    });
-
-    drawCrosshair();
-    updateScaleHud();
-  }
-
-  // ------------------------------------------------------------ HUD widgets
-  const scaleBar = document.getElementById('track-scale-bar');
-  const scaleLabel = document.getElementById('track-scale-label');
-  const zoomLabel = document.getElementById('track-zoom-label');
-
-  function updateScaleHud() {
-    const step = niceStep(trackScale);
-    const px = step * trackScale;
-    if (scaleBar) scaleBar.style.width = `${Math.round(Math.min(140, px))}px`;
-    if (scaleLabel) scaleLabel.textContent = step >= 1 ? `${step} m` : `${Math.round(step * 100)} cm`;
-    if (zoomLabel) zoomLabel.textContent = `${Math.round((trackScale / Math.max(1e-6, baseScale)) * 100)}%`;
+    spatial.draw(series,false,[t0,t1,cutoff??t1]);
   }
 
   function setReplayButton(active) {
@@ -593,6 +314,12 @@ function initialize() {
     const box = document.getElementById('track-chips');
     if (!box) return;
     const ips = Object.keys(tracks);
+    if(focused&&!tracks[focused])focused='';
+    const names=JSON.stringify(ips.map(ip=>[ip,getDeviceName(ip)]));
+    if(target.dataset.names!==names){
+      target.replaceChildren(new Option('全部设备',''),...ips.map(ip=>new Option(getDeviceName(ip),ip)));
+      target.value=focused;target.dataset.names=names;
+    }
     const signature = ips.join('|');
     if (box.dataset.signature !== signature) {
       box.dataset.signature = signature;
@@ -607,7 +334,6 @@ function initialize() {
           <span class="track-chip-ip"></span>
           <span class="track-chip-pos">--</span>
         `;
-        chip.querySelector('.track-chip-ip').textContent = getDeviceName(ip);
         chip.addEventListener('click', (event) => {
           if(event?.shiftKey)selectedIp=selectedIp===ip?null:ip;
           else trackVisible[ip]=trackVisible[ip]===false;
@@ -624,6 +350,7 @@ function initialize() {
     ips.forEach((ip) => {
       const chip = box.querySelector(`.track-chip[data-ip="${ip.replace(/"/g, '\\"')}"]`);
       if (!chip) return;
+      chip.hidden=!!focused&&ip!==focused;
       chip.querySelector('.track-chip-ip').textContent = getDeviceName(ip);
       const last = tracks[ip][tracks[ip].length - 1];
       const origin = getOrigin(ip);
@@ -644,141 +371,8 @@ function initialize() {
     });
   }
 
-  // --------------------------------------------------------------- tooltip
-  const tooltip = document.getElementById('track-tooltip');
-
-  function showTooltip(info) {
-    if (!tooltip) return;
-    if (!info) { tooltip.classList.add('hidden'); return; }
-    tooltip.innerHTML = `
-      <div class="track-tooltip-head"><span class="track-tooltip-dot" style="background:${info.color}"></span>${escapeHtml(getDeviceName(info.ip))}</div>
-      <div class="track-tooltip-row"><span>时间</span><strong>${info.time}</strong></div>
-      <div class="track-tooltip-row"><span>速度</span><strong>${info.speed}</strong></div>
-      <div class="track-tooltip-row"><span>坐标</span><strong>${info.pos}</strong></div>
-    `;
-    tooltip.classList.remove('hidden');
-    const rect = tooltip.getBoundingClientRect();
-    let left = info.clientX + 14;
-    let top = info.clientY + 14;
-    if (left + rect.width > window.innerWidth - 8) left = info.clientX - rect.width - 14;
-    if (top + rect.height > window.innerHeight - 8) top = info.clientY - rect.height - 14;
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-  }
-
-  function findNearest(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
-    let best = null;
-    Object.keys(tracks).forEach((ip) => {
-      if (trackVisible[ip] === false) return;
-      if (selectedIp && ip !== selectedIp && hoverIp !== ip) return;
-      const origin = getOrigin(ip);
-      const pts = visiblePoints(ip,replayCutoff())||[];
-      const step = Math.max(1, Math.floor(pts.length / 4000));
-      for (let i = 0; i < pts.length; i += step) {
-        const p = worldToScreen(pts[i].x, pts[i].y, origin);
-        const dx = p.x - sx;
-        const dy = p.y - sy;
-        const d2 = dx * dx + dy * dy;
-        if (!best || d2 < best.d2) best = { ip, index: i, d2, sx: p.x, sy: p.y };
-      }
-    });
-    if (!best || best.d2 > 20 * 20) return null;
-    return best;
-  }
-
-  function updateHover(clientX, clientY) {
-    const hit = findNearest(clientX, clientY);
-    if (!hit) {
-      hoverPoint = null;
-      showTooltip(null);
-      scheduleDraw();
-      return;
-    }
-    const ip = hit.ip;
-    const origin = getOrigin(ip);
-    const pts = visiblePoints(ip,replayCutoff())||[];
-    const p = pts[hit.index];if(!p)return;
-    const prev = hit.index > 0 ? pts[hit.index - 1] : null;
-    let speed = null;
-    if (prev) {
-      const dt = (p.t - prev.t) / 1000;
-      if (dt > 1e-6) speed = Math.hypot(p.x - prev.x, p.y - prev.y) / dt;
-    }
-    const date = new Date(p.t);
-    const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
-    hoverPoint = { ip, index: hit.index, sx: hit.sx, sy: hit.sy };
-    showTooltip({
-      ip,
-      color: trackColors[ip] || palette.series[0],
-      time,
-      speed: speed === null ? '--' : `${speed.toFixed(2)} m/s`,
-      pos: `(${(origin.x + p.x).toFixed(2)}, ${(origin.y + p.y).toFixed(2)}) m`,
-      clientX,
-      clientY,
-    });
-    scheduleDraw();
-  }
-
-  // ------------------------------------------------------------ interaction
-  let dragging = false, dragMoved = false, last = [0, 0];
-
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const box = plotBox();
-    const cx = box.x + box.w / 2 + trackOffsetX;
-    const cy = box.y + box.h / 2 + trackOffsetY;
-    const wx = (mx - cx) / trackScale;
-    const wy = -(my - cy) / trackScale;
-    const factor = Math.exp(-e.deltaY * 0.0008);
-    trackScale = Math.max(0.2, Math.min(1200, trackScale * factor));
-    const cx2 = box.x + box.w / 2;
-    const cy2 = box.y + box.h / 2;
-    trackOffsetX = mx - cx2 - wx * trackScale;
-    trackOffsetY = my - cy2 + wy * trackScale;
-    scheduleDraw();
-  }, { passive: false });
-
-  canvas.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    dragging = true;
-    dragMoved = false;
-    last = [e.clientX, e.clientY];
-  });
-  window.addEventListener('mouseup', (e) => {
-    if (dragging && !dragMoved) {
-      const hit = findNearest(e.clientX, e.clientY);
-      selectedIp = hit ? (selectedIp === hit.ip ? null : hit.ip) : null;
-      syncChipSelection();
-      scheduleDraw();
-    }
-    dragging = false;
-  });
-  window.addEventListener('mousemove', (e) => {
-    if (!dragging) return;
-    const dx = e.clientX - last[0];
-    const dy = e.clientY - last[1];
-    if (Math.abs(dx) + Math.abs(dy) > 2) dragMoved = true;
-    trackOffsetX += dx;
-    trackOffsetY += dy;
-    last = [e.clientX, e.clientY];
-    scheduleDraw();
-  });
-  canvas.addEventListener('mousemove', (e) => updateHover(e.clientX, e.clientY));
-  canvas.addEventListener('mouseleave', () => {
-    hoverPoint = null;
-    showTooltip(null);
-    scheduleDraw();
-  });
-  canvas.addEventListener('dblclick', (e) => { e.preventDefault(); fitToWindow(); });
-
-  document.getElementById('track-zoom-in')?.addEventListener('click', () => { if(spatial.custom())return spatial.zoom(1.25);trackScale = Math.min(1200, trackScale * 1.25); scheduleDraw(); });
-  document.getElementById('track-zoom-out')?.addEventListener('click', () => { if(spatial.custom())return spatial.zoom(.8);trackScale = Math.max(0.2, trackScale / 1.25); scheduleDraw(); });
+  document.getElementById('track-zoom-in').onclick=()=>spatial.zoom(1.25);
+  document.getElementById('track-zoom-out').onclick=()=>spatial.zoom(.8);
   document.getElementById('track-fit')?.addEventListener('click', () => fitToWindow());
   document.getElementById('fit-window')?.addEventListener('click', () => fitToWindow());
   document.getElementById('track-replay')?.addEventListener('click', () => toggleReplayPause());
@@ -789,7 +383,7 @@ function initialize() {
       if(restore)hiddenUntil.delete(ip);
       else hiddenUntil.set(ip,tracks[ip].at(-1)?.t??Date.now())
     }
-    hoverPoint=null;showTooltip(null);
+    spatial.reset();
     refreshChips();
     refreshLegend();
     scheduleDraw();
@@ -814,6 +408,7 @@ function initialize() {
   document.getElementById('track-panel-close')?.addEventListener('click', () => setPanel(false));
 
   window.addEventListener('keydown', (e) => {
+    if (e.key==='Escape')setPanel(false);
     if (e.code !== 'Space') return;
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -822,15 +417,10 @@ function initialize() {
     toggleReplayPause();
   });
 
-  window.addEventListener('resize', () => { resizeCanvas(); scheduleDraw(); });
+  window.addEventListener('resize',scheduleDraw);
 
   // ------------------------------------------------------------------ loop
-  function scheduleDraw() {
-    if (!rafId) rafId = requestAnimationFrame(frame);
-  }
-
   function frame() {
-    rafId = 0;
     if (page && !page.classList.contains('active')) return;
     render();
     if (replay.active&&!replay.paused) scheduleDraw();
@@ -839,41 +429,7 @@ function initialize() {
   window.drawTracks = () => { scheduleDraw(); };
   window.drawTracksScene = () => { scheduleDraw(); };
 
-  function fitToWindow() {
-    spatial.reset();
-    if(spatial.custom())return;
-    const pts = [];
-    Object.keys(tracks).forEach((ip) => {
-      const origin = getOrigin(ip);
-      if(trackVisible[ip]!==false)displayed(ip).forEach((p) => pts.push({ x: p.x + origin.x, y: p.y + origin.y }));
-    });
-    resizeCanvas();
-    const box = plotBox();
-    if (!pts.length) {
-      trackScale = 60;
-      baseScale = 60;
-      trackOffsetX = 0;
-      trackOffsetY = 0;
-      scheduleDraw();
-      return;
-    }
-    const minX = Math.min(...pts.map((p) => p.x));
-    const maxX = Math.max(...pts.map((p) => p.x));
-    const minY = Math.min(...pts.map((p) => p.y));
-    const maxY = Math.max(...pts.map((p) => p.y));
-    const width = Math.max(0.5, maxX - minX);
-    const height = Math.max(0.5, maxY - minY);
-    const scale = Math.min((box.w * 0.82) / width, (box.h * 0.82) / height);
-    trackScale = Math.max(0.2, Math.min(1200, scale));
-    baseScale = trackScale;
-    const cxWorld = (minX + maxX) / 2;
-    const cyWorld = (minY + maxY) / 2;
-    const cx = box.x + box.w / 2;
-    const cy = box.y + box.h / 2;
-    trackOffsetX = -cxWorld * trackScale;
-    trackOffsetY = cyWorld * trackScale;
-    scheduleDraw();
-  }
+  function fitToWindow(){spatial.reset()}
 
   apiRefs.fitToWindow = fitToWindow;
   apiRefs.refreshChips = refreshChips;
@@ -884,14 +440,14 @@ function initialize() {
   let fitted = false;
   const mo = new MutationObserver(() => {
     if (!page || !page.classList.contains('active')) return;
-    resizeCanvas();
+
     if (!fitted) { fitted = true; fitToWindow(); }
     render();
     scheduleDraw();
   });
   mo.observe(page, { attributes: true, attributeFilter: ['class'] });
   requestAnimationFrame(() => {
-    if (page && page.classList.contains('active')) { fitted = true; resizeCanvas(); fitToWindow(); render(); }
+    if (page && page.classList.contains('active')) { fitted = true;  fitToWindow(); render(); }
   });
 }
 
@@ -1026,7 +582,7 @@ function recordPosition(ip, data) {
   let yaw = NaN;
   if (Array.isArray(data.eular) && data.eular[0] && isFinite(data.eular[0][2])) yaw = data.eular[0][2];
   const distance=prev?prev.distance+Math.hypot(x-prev.x,y-prev.y):0;
-  tracks[ip].push({ rawX,rawY,x,y,z,yaw,distance,t:Date.now() });
+  tracks[ip].push({index:(prev?.index??-1)+1,rawX,rawY,x,y,z,yaw,distance,t:Date.now() });
   if (tracks[ip].length > MAX_TRACK_POINTS) tracks[ip] = tracks[ip].slice(-MAX_TRACK_POINTS);
 
   const now = Date.now();

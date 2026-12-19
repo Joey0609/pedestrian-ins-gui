@@ -1,3 +1,4 @@
+import {TrajectoryStream} from './trajectory-stream.js';
 import {metricPlot,surface} from './spatial-plot.js';
 import {icon} from './studio-icons.js';
 
@@ -41,13 +42,27 @@ export function createSpaceView(page,request,seek,api){
  if(nav){
   const legend=document.createElement('div');legend.className='spaceLegend';
   legend.append(...actions.querySelectorAll('label'));body.append(legend);
-  tools.append($('nav-full'));
-  actions.classList.add('sessionTools');
+  $('nav-target').after($('navigation-status'));
+  $('nav-show').before($('nav-record'),$('nav-open'),$('nav-export'),$('nav-exit'));
+  $('clear-map').insertAdjacentHTML('beforebegin','<button id="nav-fit-top">'+icon('aim')+'适应窗口</button>');
+  tools.querySelector('.mapPush').insertAdjacentHTML('afterend','<label><input type="checkbox" id="geo-mode">高德地图</label>');
+  body.querySelector('.mapStack').append($('nav-follow'));
+  const settings=document.createElement('details');
+  settings.id='nav-options';
+  settings.innerHTML='<summary title="地图设置">'+icon('settings')+'</summary><div></div>';
+  $('nav-panel').append('终端诊断');
+  settings.lastChild.append($('nav-motion'),$('nav-panel'));
+  document.addEventListener('pointerdown',e=>{if(!settings.contains(e.target))settings.open=false});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')settings.open=false});
+  tools.append(settings,$('nav-full'));
+  actions.remove();
+  $('nav-info').prepend(page.querySelector('.mapFooter'));
  }else{
-  tools.querySelector('.mapPush').after($('track-window-toggle'));
-  tools.append($('track-panel-toggle'),$('track-full'));
+
+  tools.append($('track-full'));
   body.append($('track-chips'));
   const foot=shell.querySelector('.mapFooter');
+  body.append($('track-panel-toggle'));
   foot.querySelector('svg')?.remove();foot.prepend($('track-replay'));actions.remove();
  }
  const panel=document.createElement('aside');panel.className='spaceInfo';
@@ -57,6 +72,7 @@ export function createSpaceView(page,request,seek,api){
  <section><h3>${nav?'相对高度':'高度曲线'}<small>Z (m)</small></h3><canvas class="profile"></canvas><small class="profileHint"></small></section>`;
  if(nav){body.after(panel);$('nav-info').hidden=true}
  else{
+  panel.querySelector('h3').append($('track-panel-toggle'));
   const wrap=document.createElement('div');wrap.className='spaceWrap';body.before(wrap);wrap.append(body,panel);
  }
  const canvas=document.createElement('canvas');canvas.className='spaceCanvas';body.prepend(canvas);
@@ -67,10 +83,11 @@ export function createSpaceView(page,request,seek,api){
  let three=true,plane=0,geo=false,online=false,follow=nav,fit=true,failed=false,frame,origin,connected=false,loading=false,timer,serial=0;
  let picked='',options='',from=0,to=0,allowSeek=false,activeMode='';
  const manual=()=>{if(follow){follow=false;request()}};
- const plot=metricPlot(canvas,request,t=>{if(allowSeek)seek(t)},manual);
- const post=msg=>{if(connected)frame.contentWindow.postMessage({channel:'wj-geo',...msg},origin)};
+ const plot=metricPlot(canvas,request,(t,id)=>{if(allowSeek){picked=id;seek(t)}},manual);
+ const stream=new TrajectoryStream();
+ const post=msg=>{if(connected)frame.contentWindow.postMessage({channel:'wj-geo',...msg},origin,msg.lines?.map(l=>l.points.buffer)||[])};
  function release(){
-  serial++;clearTimeout(timer);frame?.remove();frame=null;connected=loading=online=false;
+  stream.clear();serial++;clearTimeout(timer);frame?.remove();frame=null;connected=loading=online=false;
  }
  function fail(){release();failed=true;request()}
  async function open(){
@@ -115,13 +132,17 @@ export function createSpaceView(page,request,seek,api){
  }
  tools.onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.act==='panel'){panel.hidden=!panel.hidden;if(nav)$('nav-info').hidden=true}
-  if(['2d','3d'].includes(b.dataset.act)){three=b.dataset.act==='3d';fit=true;plot.reset()}
+  if(b.dataset.act==='panel'){
+   panel.hidden=!panel.hidden;
+   if(nav)$('nav-info').hidden=true;
+   else $('track-panel-close').click();
+  }
+  if(['2d','3d'].includes(b.dataset.act))three=b.dataset.act==='3d';
   if(b.dataset.index!=null){
    const i=+b.dataset.index;
-   if(online)post({view:i});
+   if(online&&geo)post({view:i});
    else if(three)plot.preset(i);
-   else {plane=i;plot.reset()}
+   else plane=i;
   }
   request();
  };
@@ -131,9 +152,9 @@ export function createSpaceView(page,request,seek,api){
   const names=JSON.stringify(lines.map(l=>[l.id,l.name]));
   if(names!==options){
    options=names;selector.replaceChildren(...lines.map(l=>new Option(l.name,l.id)));
-   selector.hidden=!lines.length;
+   selector.hidden=!lines.length||!nav&&lines.length===1;
   }
-  const line=lines.find(l=>l.id===picked)||(nav?lines[0]:lines.at(-1)),p=line?.points.at(-1);
+  const line=lines.find(l=>l.primary)||lines.find(l=>l.id===picked)||(nav?lines[0]:lines.at(-1)),p=line?.points.at(-1);
   if(line)selector.value=line.id;
   const pts=line?.points||[],stats=spatialStats(pts);
   if(line?.stale||line?.hold||line?.estimated)stats[3]=null;
@@ -181,42 +202,53 @@ export function createSpaceView(page,request,seek,api){
  function scrub(e){if(allowSeek&&to>from)seek(from+Math.max(0,Math.min(1,(e.offsetX-39)/(profile.clientWidth-49)))*(to-from))}
  profile.onpointerdown=e=>{profile.setPointerCapture(e.pointerId);scrub(e)};
  profile.onpointermove=e=>{if(profile.hasPointerCapture(e.pointerId))scrub(e)};
- function draw(lines,onMap=false,range=null){
+ function draw(lines,onMap=false,range=null,bounds=null){
   geo=onMap;
-  if(!geo&&(frame||loading))release();
+
+  const readings=lines.filter(l=>!l.marker);
+  const main=(nav?null:readings.find(l=>l.primary))||readings.find(l=>l.id===picked)||(nav?readings[0]:readings.at(-1));
+  if(nav&&main?.tag===''){
+   const prefix=main.id.slice(0,main.id.lastIndexOf('/')+1);
+   const other=lines.find(l=>l.tag&&l.id.startsWith(prefix));
+   if(other){main.tag=other.tag;other.tag=''}
+  }
+  for(const line of lines)line.primary=line===main;
   const valid=lines.filter(l=>l.points.length);
   if(geo&&valid.length){
    open();
    if(connected){
-    const payload=valid.map(l=>{
-     const points=new Float64Array(4*l.points.length);
-     for(let i=0;i<l.points.length;i++){
-      const p=l.points[i];points[4*i]=p.geo.x;points[4*i+1]=p.geo.y;points[4*i+2]=p.z??0;points[4*i+3]=+!!p.gap;
-     }
-     return {id:l.id,color:l.color,points,stale:l.stale,tag:l.tag??l.name,heading:l.points.at(-1).heading};
-    });
-    post({lines:payload,three,buildings:inputs.building.checked,projection:inputs.projection.checked,night:document.documentElement.dataset.theme==='dark',follow,fit});
+    const payload=valid.map(l=>stream.packet(l));
+    post({lines:payload,three,buildings:inputs.building.checked,projection:inputs.projection.checked,
+     night:document.documentElement.dataset.theme==='dark',follow,fit,bounds:bounds?.geo});
     fit=false;
    }
-  }else if(!valid.length&&(frame||loading))release();
+  }else if(!valid.length&&connected)post({hide:true});
   controls();
   const mode=three?'3d':geo&&!failed?'xy':['xy','xz','yz'][plane];
-  const useDefault=!online&&mode==='xy'&&(!nav||geo&&failed);
-  const metric=!online&&!useDefault;
+  const mapped=online&&geo&&valid.length>0;
+  // 隐藏时保留地图视口尺寸，避免 SDK 在零宽高下反投影。
+  if(frame)frame.style.visibility=geo&&valid.length?'visible':'hidden';
+  const useDefault=!mapped&&mode==='xy'&&geo&&failed;
+  const metric=!mapped&&!useDefault;
   canvas.hidden=!metric;
-  body.classList.toggle('customSpace',!useDefault);body.classList.toggle('onlineSpace',online);
-  hint.textContent=online?(three?'左键平移　右键旋转与倾斜　滚轮缩放':'拖动平移　滚轮缩放'):geo&&valid.length&&!failed?'高德地图加载中 · 局部米制坐标':geo&&failed&&metric?'底图不可用 · 局部米制坐标':metric?(three?'左键旋转　右键平移　滚轮缩放':'拖动平移　滚轮缩放'):'';
-  if(metric)plot.draw(valid.filter(l=>!l.marker),{mode,grid:inputs.grid.checked,projection:inputs.projection.checked,follow});
+  body.classList.toggle('customSpace',!useDefault);body.classList.toggle('onlineSpace',mapped);
+  hint.textContent=mapped?(three?'左键平移　右键旋转与倾斜　滚轮缩放':'拖动平移　滚轮缩放'):geo&&valid.length&&!failed?'高德地图加载中 · 局部米制坐标':geo&&failed&&metric?'底图不可用 · 局部米制坐标':metric?(three?'左键旋转　右键平移　滚轮缩放':'拖动平移　滚轮缩放'):'';
+  if(metric)plot.draw(valid.filter(l=>!l.marker).sort((a,b)=>Number(a.primary)-Number(b.primary)),{
+   mode,grid:inputs.grid.checked,projection:inputs.projection.checked,follow,range,nav,bounds:bounds?.metric
+  });
   allowSeek=!!range;
-  if(!panel.hidden)inspect(lines.filter(l=>!l.marker),range);
+  if(!panel.hidden)inspect(readings,range);
   return useDefault;
  }
  const resize=new ResizeObserver(request);resize.observe(body);resize.observe(profile);
  new MutationObserver(request).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
- return {draw,reset,grid:()=>inputs.grid.checked,following:()=>follow,
+ return {draw,reset,
+  session(replay){stream.clear();post({clear:true});follow=!replay;reset()},
+  clear(ids){for(const id of ids)stream.cursors.delete(id);post({remove:ids});reset()},
+  grid:()=>inputs.grid.checked,following:()=>follow,
   toggleFollow(){follow=!follow;if(follow)reset();request()},
-  fit(){follow=false;post({fit:true});reset()},
-  zoom(k){if(online)post({zoom:k});else plot.zoom(k)},
+  fit(){follow=false;reset()},
+  zoom(k){if(online&&geo)post({zoom:k});else plot.zoom(k)},
   diagnostics(){const info=$('nav-info');info.hidden=!info.hidden;panel.hidden=!info.hidden;request()},
   custom:()=>body.classList.contains('customSpace')};
 }

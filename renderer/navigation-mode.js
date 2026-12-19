@@ -1,3 +1,4 @@
+import {displayScheduler} from './trajectory-stream.js';
 import {createSpaceView} from './space-view.js';
 import {sessionControls} from './relay-controls.js';
 import {icon} from './studio-icons.js';
@@ -33,11 +34,11 @@ function diagnostics(d){
 export function createNavigationMode({electronAPI,dialogs,showNotification}){
  const liveDevices=new Map(),layers=new Set(['imu','rtk']);
  let devices=liveDevices,review,record,liveTarget,liveMode;
- let space,timer,plot,page,target,mode='auto',pending=false,options='';
+ let space,timer,plot,page,target,mode='auto',options='';
  const selected=()=>[...devices.values()].filter(d=>!target.value||d.id===target.value);
+ const schedule=displayScheduler(render);
  function request(){
-  if(pending||!page.classList.contains('active'))return;
-  pending=true;requestAnimationFrame(()=>{pending=false;render()});
+  if(page?.classList.contains('active'))schedule();
  }
  function receive(path,frame,snapshot=false){
   const id=path+'/'+frame.rac;
@@ -143,7 +144,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
       continue;
      }
      if(key==='imu')shown=points.at(-1);
-     lines.push({id:d.id+'/'+key,hold:key==='imu'&&f?.hold,estimated:review?.estimated,tag:first?name:'',title:(only?'':name+' · ')+label[key],key,name:first?name:'',points,stale:!f?.[key].valid||t[key].gap});
+     lines.push({id:d.id+'/'+key,revision:t[key].revision,delay:smooth?1000:0,hold:key==='imu'&&f?.hold,estimated:review?.estimated,tag:first?name:'',title:(only?'':name+' · ')+label[key],key,name:first?name:'',points,stale:!f?.[key].valid||t[key].gap});
      first=false;
     }
     // GP21 可独立于手机持续定位。关闭其历史图层时仍保留兜底位置。
@@ -158,14 +159,15 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
   }
   if(more&&!review&&!timer)timer=setTimeout(()=>{timer=null;request()},33);
   const fallback=space.draw(lines.map(l=>({...l,name:l.title||l.name,profile:review?.profile(l.id),
-    color:{imu:'#3478f6',rtk:'#12a786',gp21:'#e89132'}[l.key]})),geo,review?[0,review.duration,review.time]:null);
+    color:{imu:'#3478f6',rtk:'#12a786',gp21:'#e89132'}[l.key]})),geo,review?[0,review.duration,review.time]:null,review?.bounds(target.value,layers,geo));
   const result=fallback?plot.draw(lines,geo):{credit:'',px:0,scale:'',follow:space.following()};
   if(!result)return;
   $('map-scale').style.width=result.px+'px';$('map-scale').textContent=result.scale;
   $('nav-credit').textContent=result.credit;
   $('nav-follow').classList.toggle('active',result.follow);
-  $('geo-mode').classList.toggle('active',geo);
-  $('metric-mode').classList.toggle('active',!geo);
+  $('geo-mode').checked=geo;
+  $('geo-mode').disabled=!list.some(hasGeo);
+  $('geo-mode').parentElement.title=list.some(hasGeo)?'显示高德地图':'暂无有效地理起点，使用米制画布';
   $('nav-show').textContent=list.some(d=>!d.visible)?'显示轨迹':list.length?'隐藏轨迹':'显示轨迹';
   $('nav-show').disabled=!list.length;
   $('clear-map').disabled=!list.some(d=>d.track);
@@ -176,7 +178,8 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    list.filter(d=>d.online).length+' / '+list.length+' 在线';
   if(review)$('navigation-status').textContent='回放 · '+$('navigation-status').textContent;
   const info=list.map(d=>diagnostics(d)).join('')||'<p>暂无终端</p>';
-  if($('nav-info').innerHTML!==info)$('nav-info').innerHTML=info;
+  if(!$('nav-info').hidden&&$('nav-details').innerHTML!==info)$('nav-details').innerHTML=info;
+  $('nav-info').querySelector('.mapFooter').hidden=!t;
   const a=t&&(layers.has('imu')?shown:visiblePoints(t.imu.points,cutoff).at(-1)),b=t?.rtk?.points.at(-1);
   const values=[a?a.meters:null,b?t.rtk.meters:null,a&&b&&f?.rtk.fixed&&f.imu.valid&&a.rx===b.time?distance(a,b):null,!review?.estimated&&f?.imu.valid&&!f.hold&&a?a.speed:null];
   values.forEach((v,i)=>$('distance-'+i).textContent=format(v,i===3?'m/s':'m'));
@@ -188,7 +191,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    <select id="nav-target" aria-label="LoRa 终端"><option value="">全部终端</option></select>
    <span class="mapPush"></span><button id="nav-show">显示轨迹</button>
    ${button('clear-map','undo','仅清空选中终端的显示轨迹','清空轨迹')}
-   <div class="mapModes">${button('geo-mode','map','地理坐标','地图')}${button('metric-mode','grid','局部坐标','米制画布')}</div></div>
+   </div>
    <div class="mapShell"><div class="mapTools">
    ${sources.map(k=>`<label><input type="checkbox" id="nav-${k}" ${layers.has(k)?'checked':''}>${label[k]}</label>`).join('')}
    <span class="mapPush"></span><span id="navigation-status"></span>
@@ -196,7 +199,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    <div class="relayBody"><div class="mapBody"><canvas id="navigation-curve"></canvas>
    <div class="north">N<span>▲</span></div><div id="map-scale"></div><div id="nav-hint"></div>
    <button id="nav-credit"></button><div class="mapStack">${button('nav-plus','plus','放大')}${button('nav-minus','minus','缩小')}${button('map-fit','aim','适应窗口')}</div></div>
-   <aside id="nav-info"></aside></div>
+   <aside id="nav-info"><article id="nav-details"></article></aside></div>
    <div class="mapFooter">${['惯导里程','RTK 里程','水平偏差','惯导速度'].map((v,i)=>`<div>${v}<b id="distance-${i}">—</b></div>`).join('')}</div></div>`;
   target=$('nav-target');
   record=sessionControls({page,electronAPI,dialogs,showNotification,request,
@@ -204,7 +207,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    swap:timeline=>{
     if(timeline){liveTarget=target.value;liveMode=mode}
     review=timeline;devices=timeline?.devices||liveDevices;
-    target.value='';mode=timeline?'auto':liveMode;space.reset();plot.reset();render();
+    target.value='';mode=timeline?'auto':liveMode;space.session(!!timeline);plot.reset();render();
     if(!timeline&&devices.has(liveTarget)){target.value=liveTarget;render()}
    }
   });
@@ -225,6 +228,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    const list=selected().filter(d=>d.track);
    dialogs.showConfirmation('清空轨迹','将清除 '+list.length+' 台终端的显示轨迹和起点。串口录制继续，设备状态保持不变。','清空',ok=>{
     if(!ok)return;
+    space.clear(list.flatMap(d=>sources.map(k=>d.id+'/'+k)));
     for(const d of list){d.track=null;d.visible=false}
     mode='auto';space.reset();plot.reset();render();
    });
@@ -233,11 +237,12 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    if(e.target.checked)layers.add(k);
    else if(layers.size>1)layers.delete(k);
    else {e.target.checked=true;showNotification('至少保留一个图层','warning')}
+   if(review)space.reset();
    request();
   };
-  $('geo-mode').onclick=()=>{mode='auto';space.reset();plot.reset()};
-  $('metric-mode').onclick=()=>{mode='metric';space.reset();plot.reset()};
-  $('nav-panel').onclick=space.diagnostics;
+  $('geo-mode').onchange=e=>{mode=e.target.checked?'auto':'metric';space.reset();plot.reset()};
+  $('nav-panel').onclick=()=>{space.diagnostics();$('nav-options').open=false};
+  $('nav-fit-top').onclick=()=>$('map-fit').click();
   const shell=page.querySelector('.mapShell');
   $('nav-full').onclick=()=>{shell.classList.toggle('expanded');request()};
   document.addEventListener('keydown',e=>{if(e.key==='Escape')shell.classList.remove('expanded')});
@@ -248,7 +253,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
   $('nav-credit').onclick=plot.retry;
   new ResizeObserver(request).observe($('navigation-curve'));
   window.addEventListener('relay-snapshot',e=>refresh(e.detail));
-  electronAPI.onRelayFrame(({path,frame})=>{receive(path,frame);request()});
+  electronAPI.onRelayFrame(({path,frame})=>{receive(path,frame);if(!review)request()});
  }
  return {initialize,resize:render};
 }

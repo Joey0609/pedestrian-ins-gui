@@ -55,3 +55,46 @@
 .mapPage .spaceRestart{border:0;border-left:1px solid var(--line);cursor:pointer;display:flex;align-items:center;gap:7px;color:var(--ink);background:transparent;font-size:13px;padding:4px 9px 4px 20px}
 #track-panel{z-index:10}
 @media(max-width:1190px){.mapPage .spaceTools{overflow-x:auto}.mapPage .spaceTools #track-window-toggle{margin:0}.spaceTools .mapPush{min-width:0}.mapPage .spaceTools .spaceViews{padding-left:0}}
+
+.mapPage #track-target{max-width:220px;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--paper);color:var(--ink)}
+.mapPage #track-chips .track-chip[hidden]{display:none}
+.mapPage #track-window-toggle{display:flex;align-self:stretch;justify-content:center}
+.mapPage #track-window-toggle button{flex:1}
+.mapPage .spaceTools [data-act=panel]{margin-left:6px;position:relative}
+.spaceTools [data-act=panel]::before{content:"";position:absolute;width:1px;left:-8px;height:20px;background:var(--line)}
+.mapPage .spaceTools{gap:8px}
+.mapPage .spaceTools .spaceViews{margin-left:6px}
+#page-navigation .mapHeading>button{width:auto;flex:none;padding:6px 11px;white-space:nowrap}
+#page-navigation #nav-target{max-width:190px;min-width:96px}
+#page-navigation #navigation-status{font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:180px}
+#page-navigation #nav-record{margin:0}
+#page-navigation .spaceTools{overflow:visible}
+#nav-options{position:relative}
+#nav-options summary{display:grid;place-items:center;width:32px;height:32px;cursor:pointer;border-radius:7px}
+#nav-options[open] summary,#nav-options summary:hover{color:var(--blue);background:var(--soft)}
+#nav-options>div{position:absolute;z-index:30;right:0;top:38px;display:grid;padding:6px;border-radius:10px;background:var(--paper);border:1px solid var(--line);box-shadow:0 6px 22px #19395718}
+#page-navigation #nav-options button{width:136px;justify-content:flex-start;padding:8px 12px}
+#nav-motion:before{content:"模式 · ";color:var(--muted)}
+#page-navigation .expanded #nav-info:not([hidden]){display:block}
+#page-navigation #nav-info .mapFooter{height:auto;display:grid;gap:0;padding:12px 0;border-bottom:1px solid var(--line)}
+#nav-info .mapFooter div{border:0;justify-content:space-between}
+#nav-info .mapFooter b{width:auto;font-size:13px}
+#nav-info .mapFooter div:has(b:empty){display:none}
+#page-navigation #nav-options button:has(svg:only-child){width:136px}
+@media(max-width:1160px){#page-navigation .mapHeading{gap:5px}#page-navigation .mapHeading>button{padding:5px 7px;font-size:12px}#page-navigation #nav-target{max-width:147px}#page-navigation .spaceTools{gap:3px;padding:0 8px}}
+@media(max-width:960px){#page-navigation .mapHeading>button svg{display:none}#page-navigation .spaceTools button{font-size:12px;padding:4px}#page-navigation .mapHeading{overflow:auto}}
+
+
+#page-navigation #nav-info .mapFooter[hidden]{display:none}
+#page-device-track .spaceInfo #track-panel-toggle{display:grid;place-items:center;flex:none;width:26px;height:26px;color:var(--muted);background:transparent;border:none;border-radius:6px;cursor:pointer;padding:4px}
+#page-device-track .spaceInfo #track-panel-toggle:hover{background:var(--soft);color:var(--blue)}
+#track-panel-toggle svg{width:17px;height:17px}
+#page-device-track .spaceInfo select{max-width:47%}
+#page-device-track .spaceInfo h3 span{white-space:nowrap}
+#track-panel #track-window-toggle{display:flex}
+#track-panel .track-seg button.active{background:var(--paper);color:var(--blue)}
+/* 高德在父节点 display:none 时会读到零尺寸，保留已加载地图的布局并禁止交互。 */
+#page-navigation.mapPage:not(.active):has(.geoView){
+ display:flex!important;position:absolute;inset:0;visibility:hidden;pointer-events:none;z-index:-1
+}
+#page-navigation:not(.active) .geoView{visibility:hidden!important}
