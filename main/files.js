@@ -3,8 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// rootDir remains the application's original main.js directory, including packaged builds.
+// 便携版退出时会清理解压目录，默认录制文件保存在 EXE 旁。
 function registerFileIpc({ ipcMain, shell, dialog, getWindow, rootDir }) {
+  rootDir = process.env.PORTABLE_EXECUTABLE_DIR || rootDir;
   ipcMain.on('open-url', (event, url) => {
     shell.openExternal(url);
   });

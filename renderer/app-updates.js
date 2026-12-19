@@ -46,7 +46,8 @@ function renderAppUpdateModal() {
 function start() {
 document.getElementById('btn-check-update').addEventListener('click', async () => {
   showNotification('正在检查更新…', 'info');
-  await electronAPI.checkAppUpdate();
+  const result = await electronAPI.checkAppUpdate();
+  if (result?.error === 'portable') showNotification('便携版请手动替换 EXE 文件更新', 'info');
 });
 
 electronAPI.onAppUpdateStatus((status) => {

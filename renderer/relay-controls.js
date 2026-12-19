@@ -70,7 +70,8 @@ export function sessionControls({page,electronAPI,dialogs,showNotification,start
  function pause(){
   clearInterval(interval);interval=null;play.innerHTML=icon('play');
  }
- function move(t){
+ function move(t,playing=false){
+  if(!playing)timeline.seekToken={};
   timeline.seek(t);
   seek.value=timeline.time>=timeline.duration?seek.max:timeline.time;
   $('nav-time').textContent=timeline.estimated?'估算 '+(timeline.index)+' 帧':clock(timeline.time);
@@ -83,7 +84,7 @@ export function sessionControls({page,electronAPI,dialogs,showNotification,start
   play.innerHTML=icon('pause');last=performance.now();
   interval=setInterval(()=>{
    const now=performance.now();
-   move(timeline.time+(now-last)*Number(speed.value));last=now;
+   move(timeline.time+(now-last)*Number(speed.value),true);last=now;
   },80);
  };
  const restart=document.createElement('button');

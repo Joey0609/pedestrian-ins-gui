@@ -4,9 +4,10 @@ const http=require('node:http'),fs=require('node:fs/promises'),path=require('nod
 const {randomUUID}=require('node:crypto');
 let pending;
 async function start(){
- const base=process.env.LOCALAPPDATA;
- if(!base)return null;
- const cfg=JSON.parse((await fs.readFile(path.join(base,'WalkingJourneyPreview','amap.json'),'utf8')).replace(/^\uFEFF/,''));
+ const file=process.env.PORTABLE_EXECUTABLE_DIR
+   ? path.join(process.resourcesPath,'portable-amap.json')
+   : path.join(process.env.LOCALAPPDATA,'WalkingJourneyPreview','amap.json');
+ const cfg=JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,''));
  if(![cfg.key,cfg.security].every(s=>/^[a-f0-9]{32}$/i.test(s)))return null;
  const prefix='/'+randomUUID()+'/';
  const assets=new Map([['view.js','renderer/map-frame.js'],['three.js','node_modules/three/build/three.module.min.js']]);

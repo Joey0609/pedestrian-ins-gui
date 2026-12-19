@@ -171,8 +171,26 @@ export function createSpaceView(page,request,seek,api){
    for(const q of data)if(Number.isFinite(q.z)){low=Math.min(low,q.z);high=Math.max(high,q.z)}
   }
   const color=getComputedStyle(panel).color;
-  panel.querySelector('.profileHint').textContent=low===Infinity?'暂无有效高度':allowSeek?'拖动曲线定位时刻':'当前轨迹 · 各源相对起点高度';
-  if(low===Infinity)return;
+  const empty=low===Infinity;
+  panel.querySelector('.profileHint').textContent=empty?(nav?'':'暂无有效高度'):allowSeek?'拖动曲线定位时刻':'当前轨迹 · 各源相对起点高度';
+  profile.setAttribute('aria-disabled',String(empty||!allowSeek));
+  if(empty){
+   if(!nav)return;
+   // 无观测时仅绘制参考网格，不给出虚假的高度、时间范围和轨迹。
+   const left=39,right=w-9,top=10,bottom=h-20;
+   g.save();g.strokeStyle='#879ab566';g.fillStyle=color;g.globalAlpha=.8;
+   g.setLineDash([3,4]);g.beginPath();
+   for(let i=0;i<=4;i++){
+    const x=left+(right-left)*i/4;
+    g.moveTo(x,top);g.lineTo(x,bottom);
+   }
+   for(let i=0;i<=2;i++){
+    const y=top+(bottom-top)*i/2;
+    g.moveTo(left,y);g.lineTo(right,y);g.fillText('—',18,y);
+   }
+   g.stroke();g.fillText('—',left,h-7);g.fillText('—',right,h-7);
+   g.restore();return;
+  }
   if(high-low<.2){high+=.1;low-=.1}
   const x=t=>39+Math.max(0,Math.min(1,(t-from)/Math.max(1,to-from)))*(w-49),y=z=>h-21-(z-low)*(h-32)/(high-low);
   for(const z of [low,(low+high)/2,high]){
@@ -199,14 +217,14 @@ export function createSpaceView(page,request,seek,api){
   }
   g.fillStyle=color;g.fillText('0 s',40,h-7);g.textAlign='right';g.fillText(((to-from)/1000).toFixed(1)+' s',w-5,h-7);
  }
- function scrub(e){if(allowSeek&&to>from)seek(from+Math.max(0,Math.min(1,(e.offsetX-39)/(profile.clientWidth-49)))*(to-from))}
+ function scrub(e){if(profile.getAttribute('aria-disabled')!=='true'&&allowSeek&&to>from)seek(from+Math.max(0,Math.min(1,(e.offsetX-39)/(profile.clientWidth-49)))*(to-from))}
  profile.onpointerdown=e=>{profile.setPointerCapture(e.pointerId);scrub(e)};
  profile.onpointermove=e=>{if(profile.hasPointerCapture(e.pointerId))scrub(e)};
  function draw(lines,onMap=false,range=null,bounds=null){
   geo=onMap;
 
   const readings=lines.filter(l=>!l.marker);
-  const main=(nav?null:readings.find(l=>l.primary))||readings.find(l=>l.id===picked)||(nav?readings[0]:readings.at(-1));
+  const main=lines.find(l=>l.emphasis&&l.points.length)||(nav?null:readings.find(l=>l.primary))||readings.find(l=>l.id===picked)||(nav?readings[0]:readings.at(-1));
   if(nav&&main?.tag===''){
    const prefix=main.id.slice(0,main.id.lastIndexOf('/')+1);
    const other=lines.find(l=>l.tag&&l.id.startsWith(prefix));

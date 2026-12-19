@@ -257,7 +257,7 @@ export function metricPlot(canvas,request,seek,manual){
   const m=nice(50/ppm);
   for(const x of [w-21-m*ppm,w-21])line([x,h-21],[x,h-16],sub);
   line([w-21-m*ppm,h-16],[w-21,h-16],sub,1.5);text(label(m)+' m',[w-21-m*ppm/2,h-29]);
-  if(!lines.length)text('等待轨迹数据',[w/2,h/2]);
+  if(!nav&&!lines.length)text('等待轨迹数据',[w/2,h/2]);
  }
  return {draw,reset,zoom,preset(i){reset(false);[az,el]=[[45,35.264],[0,90],[0,0],[90,0]][i]}};
 }

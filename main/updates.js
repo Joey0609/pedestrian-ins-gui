@@ -2,10 +2,11 @@
 
 // Application update state and its IPC endpoints share this one service instance.
 function createUpdateService({ app, autoUpdater, safeSendToRenderer }) {
+  const portable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
   let manualUpdateCheckPending = false;
 
   function setupApplicationUpdates() {
-    if (!app.isPackaged) return;
+    if (portable || !app.isPackaged) return;
 
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = true;
@@ -40,6 +41,7 @@ function createUpdateService({ app, autoUpdater, safeSendToRenderer }) {
 
   function registerIpc(ipcMain) {
     ipcMain.handle('app-check-update', async () => {
+      if (portable) return { ok: false, error: 'portable' };
       if (!app.isPackaged) return { ok: false, error: 'development-mode' };
       try {
         manualUpdateCheckPending = true;
@@ -53,6 +55,7 @@ function createUpdateService({ app, autoUpdater, safeSendToRenderer }) {
     });
 
     ipcMain.handle('app-download-update', async () => {
+      if (portable) return { ok: false, error: 'portable' };
       if (!app.isPackaged) return { ok: false, error: 'development-mode' };
       try {
         await autoUpdater.downloadUpdate();
@@ -64,6 +67,7 @@ function createUpdateService({ app, autoUpdater, safeSendToRenderer }) {
     });
 
     ipcMain.handle('app-install-update', () => {
+      if (portable) return { ok: false, error: 'portable' };
       if (!app.isPackaged) return { ok: false, error: 'development-mode' };
       autoUpdater.quitAndInstall();
       return { ok: true };

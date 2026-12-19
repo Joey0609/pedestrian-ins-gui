@@ -1,3 +1,4 @@
+import {mountRelayStatus,guidance} from './relay-status.js';
 import {displayScheduler} from './trajectory-stream.js';
 import {createSpaceView} from './space-view.js';
 import {sessionControls} from './relay-controls.js';
@@ -32,6 +33,7 @@ function diagnostics(d){
 }
 
 export function createNavigationMode({electronAPI,dialogs,showNotification}){
+ let portsOnline=[],highlighted='',statusPanel;
  const liveDevices=new Map(),layers=new Set(['imu','rtk']);
  let devices=liveDevices,review,record,liveTarget,liveMode;
  let space,timer,plot,page,target,mode='auto',options='';
@@ -50,6 +52,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
   return d;
  }
  function refresh(ports){
+  portsOnline=ports.map(p=>p.path);
   const active=new Set();
   for(const p of ports)for(const n of p.nodes){
    const d=receive(p.path,n,true);
@@ -70,7 +73,9 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
   const frame={...d.frame};
   for(const k of sources){
    const p=frame[k];
-   if(p.ageMs+elapsed>3000)frame[k]={...p,valid:false,fixed:false};
+   if(p.ageMs==null)continue;
+   const ageMs=p.ageMs+elapsed;
+   frame[k]=ageMs>3000?{...p,ageMs,valid:false,fixed:false}:{...p,ageMs};
   }
   return frame;
  }
@@ -115,13 +120,19 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
  }
  function render(){
   if(!page.classList.contains('active'))return;
-  const html=[...devices.values()].map(d=>`<option value="${esc(d.id)}">${esc(caption(d))}</option>`).join('');
+  const all=[...devices.values()];
+  const html=all.map(d=>{
+   const duplicate=all.some(o=>o!==d&&o.rac===d.rac);
+   return `<option value="${esc(d.id)}">${esc(duplicate?d.path+' · '+hex(d.rac):'RAC '+hex(d.rac))}</option>`;
+  }).join('');
   if(options!==html){
    options=html;const old=target.value;
    target.innerHTML='<option value="">全部终端</option>'+html;
    target.value=devices.has(old)?old:'';
   }
   const list=selected(),only=list.length===1?list[0]:null;
+  const rows=list.map(d=>({d,f:live(d)}));
+  if(!rows.some(r=>r.d.id===highlighted)||only)highlighted='';
   const hasGeo=d=>{const f=live(d);return d.visible?!!d.track.origin:!!f&&!!locationOf(f)};
   const geo=mode!=='metric'&&list.some(hasGeo);
   const lines=[];
@@ -158,7 +169,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    }
   }
   if(more&&!review&&!timer)timer=setTimeout(()=>{timer=null;request()},33);
-  const fallback=space.draw(lines.map(l=>({...l,name:l.title||l.name,profile:review?.profile(l.id),
+  const fallback=space.draw(lines.map(l=>({...l,emphasis:!!highlighted&&l.id.startsWith(highlighted+'/'),name:l.title||l.name,profile:review?.profile(l.id),
     color:{imu:'#3478f6',rtk:'#12a786',gp21:'#e89132'}[l.key]})),geo,review?[0,review.duration,review.time]:null,review?.bounds(target.value,layers,geo));
   const result=fallback?plot.draw(lines,geo):{credit:'',px:0,scale:'',follow:space.following()};
   if(!result)return;
@@ -172,13 +183,14 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
   $('nav-show').disabled=!list.length;
   $('clear-map').disabled=!list.some(d=>d.track);
   const f=only&&live(only),t=only?.visible&&only.track;
-  $('nav-hint').textContent=local?local+' 台局部轨迹仅在米制画布显示':!list.length?'请扫描串口并监听 LoRa 接收机':
-   !lines.length?(more?'平滑显示 · 缓冲中':'等待有效数据'):!geo&&list.length>1?'各终端以自身起点对齐':'';
-  $('navigation-status').textContent=only?(!f?'断流':t?'起点 · '+label[t.source]:f.rtk.valid?'RTK · '+f.rtk.fixName:f.gp21.valid?'GP21':'无定位'):
-   list.filter(d=>d.online).length+' / '+list.length+' 在线';
-  if(review)$('navigation-status').textContent='回放 · '+$('navigation-status').textContent;
-  const info=list.map(d=>diagnostics(d)).join('')||'<p>暂无终端</p>';
-  if(!$('nav-info').hidden&&$('nav-details').innerHTML!==info)$('nav-details').innerHTML=info;
+  const hasPoints=lines.some(l=>!l.marker&&l.points.length);
+  statusPanel(rows,review?[]:portsOnline,review);
+  $('nav-hint').textContent=guidance(rows,portsOnline,!!review,local,more,hasPoints);
+  $('nav-hint').classList.toggle('centerHint',!lines.length);
+  if(!$('nav-info').hidden){
+   const info=list.map(d=>diagnostics(d)).join('')||'<p>暂无终端</p>';
+   if($('nav-details').innerHTML!==info)$('nav-details').innerHTML=info;
+  }
   $('nav-info').querySelector('.mapFooter').hidden=!t;
   const a=t&&(layers.has('imu')?shown:visiblePoints(t.imu.points,cutoff).at(-1)),b=t?.rtk?.points.at(-1);
   const values=[a?a.meters:null,b?t.rtk.meters:null,a&&b&&f?.rtk.fixed&&f.imu.valid&&a.rx===b.time?distance(a,b):null,!review?.estimated&&f?.imu.valid&&!f.hold&&a?a.speed:null];
@@ -199,7 +211,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    <div class="relayBody"><div class="mapBody"><canvas id="navigation-curve"></canvas>
    <div class="north">N<span>▲</span></div><div id="map-scale"></div><div id="nav-hint"></div>
    <button id="nav-credit"></button><div class="mapStack">${button('nav-plus','plus','放大')}${button('nav-minus','minus','缩小')}${button('map-fit','aim','适应窗口')}</div></div>
-   <aside id="nav-info"><article id="nav-details"></article></aside></div>
+   <aside id="nav-info"><button id="nav-back">‹ 返回终端状态</button><article id="nav-details"></article></aside></div>
    <div class="mapFooter">${['惯导里程','RTK 里程','水平偏差','惯导速度'].map((v,i)=>`<div>${v}<b id="distance-${i}">—</b></div>`).join('')}</div></div>`;
   target=$('nav-target');
   record=sessionControls({page,electronAPI,dialogs,showNotification,request,
@@ -216,6 +228,9 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    if(!review)return;
    $('nav-seek').value=t;$('nav-seek').onchange();
   },electronAPI);
+  statusPanel=mountRelayStatus(page,id=>{target.value=id;target.onchange()},id=>{
+   if(id!==highlighted){highlighted=id;request()}
+  });
   target.onchange=()=>{mode='auto';space.reset();plot.reset()};
   $('nav-show').onclick=()=>{
    const list=selected();
@@ -241,6 +256,7 @@ export function createNavigationMode({electronAPI,dialogs,showNotification}){
    request();
   };
   $('geo-mode').onchange=e=>{mode=e.target.checked?'auto':'metric';space.reset();plot.reset()};
+  $('nav-back').onclick=space.diagnostics;
   $('nav-panel').onclick=()=>{space.diagnostics();$('nav-options').open=false};
   $('nav-fit-top').onclick=()=>$('map-fit').click();
   const shell=page.querySelector('.mapShell');
